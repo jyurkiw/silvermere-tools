@@ -38,12 +38,68 @@ pub enum Command {
     Characters(CharactersArgs),
     /// One character, by ID or first name (the first whose name starts with it will do).
     Character(CharacterArgs),
+    /// The items of the world.
+    #[command(visible_alias = "items")]
+    Item {
+        #[command(subcommand)]
+        action: ItemAction,
+    },
+    /// The maps and their rooms: `smt map list`, `smt map <map> list`, `smt map <map> search
+    /// <pattern>`.
+    Map {
+        /// The map number (not for `smt map list`).
+        map: Option<String>,
+        #[command(subcommand)]
+        action: MapAction,
+    },
     /// The monsters of the world.
     #[command(visible_alias = "mon")]
     Monster {
         #[command(subcommand)]
         action: MonsterAction,
     },
+}
+
+/// `smt item ...`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ItemAction {
+    /// Items whose name matches (as monster search): ID, name, the shops that sell it and
+    /// where, the price there and the price a shop pays (for a buyer or seller of Charm 50),
+    /// the copies allowed (0: no limit) and the copies in play.
+    Search { pattern: String },
+    /// The item categories (item types) and how many items each has.
+    Categories,
+    /// The items of a category (by number or name), or those of it whose name matches.
+    List {
+        category: String,
+        pattern: Option<String>,
+    },
+    /// Put copies of an item (by number or name) into a character's inventory (a key on
+    /// the key ring).
+    Grant {
+        item: String,
+        character: String,
+        #[arg(default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+    },
+    /// Take up to that many copies of an item out of a character's inventory and key ring.
+    Remove {
+        item: String,
+        character: String,
+        #[arg(default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+    },
+}
+
+/// `smt map [map] ...`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum MapAction {
+    /// Without a map: each map's number, room count and most common room name (the world
+    /// has no map names). With one: its room names and how many rooms have each.
+    List,
+    /// The map's rooms whose name matches (as monster search): room number, name, the
+    /// room's own monster and whether it's a lair.
+    Search { pattern: String },
 }
 
 /// `smt monster ...`.

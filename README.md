@@ -60,6 +60,27 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt mon(ster) disp(lay) <name or ID>` | One monster's record: type, XP, HP, AC/DR, alignment, attacks, what it carries and casts, its description. |
 | `smt mon(ster) loc(ation) <name or ID>` | The lairs (map, room, name) that can make the monster. |
 
+| `smt item search <pattern>` | Items whose name matches: ID, name, the shops that sell it (with their map/room), the price there, the price a shop pays, the copies allowed (0: no limit) and the copies in play. |
+| `smt item categories` | The item categories (item types) and how many items each has. |
+| `smt item(s) list <category> [pattern]` | The items of a category, by number or name (e.g. `weapon`, `sc`, `9`), or those of it whose name matches. |
+
+| `smt item grant <item> <character> [number]` | Put copies of an item (by number or name, 1 by default) into a character's inventory. A key goes on the key ring. |
+| `smt item remove <item> <character> [number]` | Take up to that many copies out of the inventory, then the key ring. |
+
+| `smt map list` | Each map's number, room count and most common room name. The world records no map names. |
+| `smt map <map> list` | The map's room names, and how many rooms have each. |
+| `smt map <map> search <pattern>` | The map's rooms whose name matches: room number, name, the room's own monster (its NPC) and whether it's a lair. |
+
+Grant and remove change the character the way the game's own giving and taking do:
+
+- A new copy has the item's charges. The weight carried goes up or down with it.
+- A limited item's copies are recorded against the character and counted in play. A grant needs a copy free.
+- When the last carried copy of a wielded or worn item goes, it comes off with its abilities (the hit points it gave and the spells it taught). A readied light takes its light with it.
+- A grant that can't be done in full (not enough free slots or limited copies) changes nothing.
+- smt doesn't refuse a load the character can't carry: that's the sysop's call.
+
+Prices are for a character of Charm 50, the middle. At 50 a shop sells at its markup exactly and pays half the item's cost. Each shop room selling an item gets its own line, since shops have different markups.
+
 A search pattern of plain text matches anywhere in the name, case ignored. With `*` (any run of letters) or `?` (one letter), it must match the whole name: `*rat` finds "giant rat" but not "giant rattlesnake".
 
 A monster (or item) named by name is the one with that name, or else the first by number whose name starts with it.
