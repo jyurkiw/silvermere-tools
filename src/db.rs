@@ -76,6 +76,13 @@ impl Db {
             .rows_affected())
     }
 
+    /// Starts a transaction: everything done through it is kept only by [`Tx::commit`].
+    pub async fn begin(&self) -> Result<Tx> {
+        Ok(Tx {
+            tx: self.inner.pool().begin().await?,
+        })
+    }
+
     /// Closes the pool.
     pub async fn close(&self) {
         self.inner.close().await;
@@ -90,4 +97,34 @@ pub fn int(row: &AnyRow, col: &str) -> Result<i64> {
 /// A text column.
 pub fn text(row: &AnyRow, col: &str) -> Result<String> {
     Ok(row.try_get::<String, _>(col)?)
+}
+
+/// A transaction.
+pub struct Tx {
+    tx: sqlx::Transaction<'static, sqlx::Any>,
+}
+
+impl Tx {
+    /// The rows of a query.
+    pub async fn rows(&mut self, sql: &str, args: &[Arg]) -> Result<Vec<AnyRow>> {
+        Ok(query(sql, args).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// The first row of a query, if any.
+    pub async fn row(&mut self, sql: &str, args: &[Arg]) -> Result<Option<AnyRow>> {
+        Ok(query(sql, args).fetch_optional(&mut *self.tx).await?)
+    }
+
+    /// Runs a statement; the rows it changed.
+    pub async fn exec(&mut self, sql: &str, args: &[Arg]) -> Result<u64> {
+        Ok(query(sql, args)
+            .execute(&mut *self.tx)
+            .await?
+            .rows_affected())
+    }
+
+    /// Keeps what was done.
+    pub async fn commit(self) -> Result<()> {
+        Ok(self.tx.commit().await?)
+    }
 }
