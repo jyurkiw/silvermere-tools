@@ -38,11 +38,33 @@ pub enum Command {
     Characters(CharactersArgs),
     /// One character, by ID or first name (the first whose name starts with it will do).
     Character(CharacterArgs),
+    /// The items of the world.
+    #[command(visible_alias = "items")]
+    Item {
+        #[command(subcommand)]
+        action: ItemAction,
+    },
     /// The monsters of the world.
     #[command(visible_alias = "mon")]
     Monster {
         #[command(subcommand)]
         action: MonsterAction,
+    },
+}
+
+/// `smt item ...`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum ItemAction {
+    /// Items whose name matches (as monster search): ID, name, the shops that sell it and
+    /// where, the price there and the price a shop pays (for a buyer or seller of Charm 50),
+    /// the copies allowed (0: no limit) and the copies in play.
+    Search { pattern: String },
+    /// The item categories (item types) and how many items each has.
+    Categories,
+    /// The items of a category (by number or name), or those of it whose name matches.
+    List {
+        category: String,
+        pattern: Option<String>,
     },
 }
 
