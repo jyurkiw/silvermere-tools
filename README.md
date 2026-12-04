@@ -19,6 +19,8 @@ smt reads a TOML file that says which database to use and how to reach it. It lo
 3. `smt.toml` in the current directory
 4. `smt/smt.toml` in your configuration directory (`~/.config` on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on macOS)
 
+To start, copy [`smt.example.toml`](smt.example.toml) to one of those places and edit it.
+
 ```toml
 database = "sqlite"            # or "postgres"
 

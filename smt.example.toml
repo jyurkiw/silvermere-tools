@@ -1,0 +1,29 @@
+# An example smt configuration. Copy it to one of these, and edit it:
+#
+#   ./smt.toml                         in the directory you run smt from (git ignores it)
+#   ~/.config/smt/smt.toml             Linux
+#   %APPDATA%\smt\smt.toml             Windows
+#   ~/Library/Application Support/smt/smt.toml    macOS
+#
+# or point smt at it with --config <file> or $SMT_CONFIG.
+#
+# Stop the silvermere server before running any command that changes the world: it keeps
+# the world in memory and writes it back, over smt's changes. Looking is safe any time.
+
+# Which database: "sqlite" or "postgres". --sl and --pg override it. With only one of
+# the tables below, this line can be left out.
+database = "sqlite"
+
+# The world's SQLite file. It must already exist: smt never creates a database.
+[sqlite]
+path = "/srv/silvermere/data/silvermere.db"
+# On Windows, forward slashes work, or use single quotes for a literal path:
+# path = 'C:\silvermere\data\silvermere.db'
+
+# The world's PostgreSQL database. Every key is optional.
+[postgres]
+host = "localhost"        # the default
+port = 5432               # the default
+database = "silvermere"   # the default
+user = "silvermere"       # -u/--user overrides it
+password = "change-me"    # -p/--password overrides it; leave it out to give it with -p
