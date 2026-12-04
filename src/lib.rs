@@ -4,6 +4,7 @@
 //! [`run`] takes the parsed command line and returns the text to print, so the tests drive
 //! the same code the binary does.
 
+pub mod change;
 pub mod characters;
 pub mod cli;
 pub mod config;
@@ -11,7 +12,7 @@ pub mod db;
 pub mod table;
 pub mod wealth;
 
-use cli::{CharacterAction, Cli, Command, View};
+use cli::{CharacterAction, Cli, Command, SetWhat, View};
 
 /// What can go wrong.
 #[derive(Debug, thiserror::Error)]
@@ -47,10 +48,22 @@ pub async fn run(cli: Cli) -> Result<String> {
                 None => None,
                 Some(CharacterAction::Full) => Some(View::Full),
                 Some(CharacterAction::Locations) => Some(View::Locations),
+                Some(CharacterAction::Add { what, amount }) => {
+                    return finish(&db, change::add(&db, &c.who, *what, *amount).await).await;
+                }
+                Some(CharacterAction::Set {
+                    what: SetWhat::Location { place },
+                }) => {
+                    return finish(&db, change::set_location(&db, &c.who, place).await).await;
+                }
             };
             characters::one(&db, &c.who, view.as_ref()).await
         }
     };
+    finish(&db, out).await
+}
+
+async fn finish(db: &db::Db, out: Result<String>) -> Result<String> {
     db.close().await;
     out
 }
