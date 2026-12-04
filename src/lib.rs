@@ -9,10 +9,12 @@ pub mod characters;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod lookup;
+pub mod monsters;
 pub mod table;
 pub mod wealth;
 
-use cli::{CharacterAction, Cli, Command, SetWhat, View};
+use cli::{CharacterAction, Cli, Command, MonsterAction, SetWhat, View};
 
 /// What can go wrong.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +61,11 @@ pub async fn run(cli: Cli) -> Result<String> {
             };
             characters::one(&db, &c.who, view.as_ref()).await
         }
+        Command::Monster { action } => match action {
+            MonsterAction::Search { pattern } => monsters::search(&db, pattern).await,
+            MonsterAction::Display { who } => monsters::display(&db, who).await,
+            MonsterAction::Location { who } => monsters::location(&db, who).await,
+        },
     };
     finish(&db, out).await
 }
