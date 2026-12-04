@@ -320,4 +320,20 @@ password = "p@ss word"
     fn unknown_keys_are_refused() {
         assert!(parse("[sqlite]\npaht = \"w.db\"").is_err());
     }
+
+    #[test]
+    fn the_example_config_reads() {
+        let file = parse(include_str!("../smt.example.toml")).unwrap();
+        let c = apply(file.clone(), &cli(&[])).unwrap();
+        assert_eq!(c.backend, Backend::Sqlite);
+        assert_eq!(
+            c.sqlite.unwrap().path,
+            PathBuf::from("/srv/silvermere/data/silvermere.db")
+        );
+        let pg = apply(file, &cli(&["--pg"])).unwrap();
+        assert_eq!(
+            pg.url().unwrap(),
+            "postgres://silvermere:change-me@localhost:5432/silvermere"
+        );
+    }
 }
