@@ -9,8 +9,9 @@ pub mod cli;
 pub mod config;
 pub mod db;
 pub mod table;
+pub mod wealth;
 
-use cli::{Cli, Command};
+use cli::{CharacterAction, Cli, Command, View};
 
 /// What can go wrong.
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +41,15 @@ pub async fn run(cli: Cli) -> Result<String> {
     let cfg = config::load(&cli)?;
     let db = db::Db::open(&cfg.url()?).await?;
     let out = match &cli.command {
-        Command::Characters(c) => characters::list(&db, c).await,
+        Command::Characters(c) => characters::list(&db, c.view.as_ref()).await,
+        Command::Character(c) => {
+            let view = match &c.action {
+                None => None,
+                Some(CharacterAction::Full) => Some(View::Full),
+                Some(CharacterAction::Locations) => Some(View::Locations),
+            };
+            characters::one(&db, &c.who, view.as_ref()).await
+        }
     };
     db.close().await;
     out

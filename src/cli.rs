@@ -34,10 +34,43 @@ pub struct Cli {
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// List the characters.
+    /// List the characters: ID and full name, or more with `full` or `locations`.
     Characters(CharactersArgs),
+    /// One character, by ID or first name (the first whose name starts with it will do).
+    Character(CharacterArgs),
 }
 
 /// `smt characters`.
 #[derive(Debug, Args)]
-pub struct CharactersArgs {}
+pub struct CharactersArgs {
+    #[command(subcommand)]
+    pub view: Option<View>,
+}
+
+/// What to show of a character.
+#[derive(Debug, Clone, Subcommand)]
+pub enum View {
+    /// ID, name, class, level, map, room, wealth, experience, experience to the next level
+    /// and alignment.
+    Full,
+    /// ID, name, map, room and the room's name.
+    Locations,
+}
+
+/// `smt character <who>`.
+#[derive(Debug, Args)]
+pub struct CharacterArgs {
+    /// A character ID, or a first name or the start of one.
+    pub who: String,
+    #[command(subcommand)]
+    pub action: Option<CharacterAction>,
+}
+
+/// What to do with one character.
+#[derive(Debug, Clone, Subcommand)]
+pub enum CharacterAction {
+    /// As `smt characters full`, for this character.
+    Full,
+    /// As `smt characters locations`, for this character.
+    Locations,
+}
