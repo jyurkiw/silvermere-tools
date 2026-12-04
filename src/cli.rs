@@ -66,6 +66,21 @@ pub enum ItemAction {
         category: String,
         pattern: Option<String>,
     },
+    /// Put copies of an item (by number or name) into a character's inventory (a key on
+    /// the key ring).
+    Grant {
+        item: String,
+        character: String,
+        #[arg(default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+    },
+    /// Take up to that many copies of an item out of a character's inventory and key ring.
+    Remove {
+        item: String,
+        character: String,
+        #[arg(default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+    },
 }
 
 /// `smt monster ...`.

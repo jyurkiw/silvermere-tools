@@ -9,6 +9,7 @@ pub mod characters;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod inventory;
 pub mod items;
 pub mod lookup;
 pub mod monsters;
@@ -68,6 +69,16 @@ pub async fn run(cli: Cli) -> Result<String> {
             ItemAction::List { category, pattern } => {
                 items::list(&db, category, pattern.as_deref()).await
             }
+            ItemAction::Grant {
+                item,
+                character,
+                count,
+            } => inventory::grant(&db, item, character, *count).await,
+            ItemAction::Remove {
+                item,
+                character,
+                count,
+            } => inventory::remove(&db, item, character, *count).await,
         },
         Command::Monster { action } => match action {
             MonsterAction::Search { pattern } => monsters::search(&db, pattern).await,
