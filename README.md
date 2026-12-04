@@ -49,6 +49,13 @@ smt never creates a database: a wrong SQLite path is an error.
 | Command | |
 |---|---|
 | `smt characters` | Every character's ID and full name. |
+| `smt characters full` | ID, name, class, level, map, room, wealth, experience, experience to the next level and alignment. |
+| `smt characters locations` | ID, name, map, room and the room's name. |
+| `smt character <who>` | One character, as `smt characters`. Add `full` or `locations` for those views. |
+
+`<who>` is a character ID or a first name, case ignored. Part of a name will do: the first character, by ID, whose first name starts with it. A whole name always wins over a partial one.
+
+Wealth is the coins carried, summed up in the top coin the total reaches: `12.34p` is 12 platinum and 34 gold. Silver shows one decimal and copper none, and lower places are cut off, not rounded. Experience to the next level uses the race's and class's experience percentages, as the character sheet does.
 
 `smt help <command>` (or `--help` on any command) shows its options.
 
