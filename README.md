@@ -56,6 +56,16 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt character <who> add xp <number>` | Give experience, as the game adds it (with no training cap). |
 | `smt character <who> set location <map/room>` | Move the character, e.g. `1/14`. The map and room must exist. |
 
+| `smt mon(ster) search <pattern>` | Monsters whose name matches: ID, name, XP for a kill (exp × level), HP and AC. |
+| `smt mon(ster) disp(lay) <name or ID>` | One monster's record: type, XP, HP, AC/DR, alignment, attacks, what it carries and casts, its description. |
+| `smt mon(ster) loc(ation) <name or ID>` | The lairs (map, room, name) that can make the monster. |
+
+A search pattern of plain text matches anywhere in the name, case ignored. With `*` (any run of letters) or `?` (one letter), it must match the whole name: `*rat` finds "giant rat" but not "giant rattlesnake".
+
+A monster (or item) named by name is the one with that name, or else the first by number whose name starts with it.
+
+A monster's lairs are the Lair rooms that make it. That's a lair that names it as its own monster, or one with no monster of its own whose group is the monster's (or any group) and whose level range holds the monster's generation index.
+
 `<who>` is a character ID or a first name, case ignored. Part of a name will do: the first character, by ID, whose first name starts with it. A whole name always wins over a partial one.
 
 Wealth is the coins carried, summed up in the top coin the total reaches: `12.34p` is 12 platinum and 34 gold. Silver shows one decimal and copper none, and lower places are cut off, not rounded. Experience to the next level uses the race's and class's experience percentages, as the character sheet does.

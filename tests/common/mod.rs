@@ -138,6 +138,11 @@ impl World {
     /// Inserts a row of `table` with `cols` set and every other NOT NULL column zero or
     /// empty.
     pub async fn insert(&self, table: &str, cols: &[(&str, V)]) {
+        let mut seen = std::collections::HashSet::new();
+        assert!(
+            cols.iter().all(|(c, _)| seen.insert(*c)),
+            "a column given twice for {table}"
+        );
         let given: HashMap<&str, &V> = cols.iter().map(|(c, v)| (*c, v)).collect();
         let mut names = Vec::new();
         let mut values = Vec::new();

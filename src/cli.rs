@@ -38,6 +38,26 @@ pub enum Command {
     Characters(CharactersArgs),
     /// One character, by ID or first name (the first whose name starts with it will do).
     Character(CharacterArgs),
+    /// The monsters of the world.
+    #[command(visible_alias = "mon")]
+    Monster {
+        #[command(subcommand)]
+        action: MonsterAction,
+    },
+}
+
+/// `smt monster ...`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum MonsterAction {
+    /// Monsters whose name matches: plain text anywhere in the name, or a whole-name pattern
+    /// with * and ?. Shows ID, name, experience for a kill, hit points and armour class.
+    Search { pattern: String },
+    /// One monster's record, by number or name.
+    #[command(visible_alias = "disp")]
+    Display { who: String },
+    /// The lairs (map and room) that can make the monster.
+    #[command(visible_alias = "loc")]
+    Location { who: String },
 }
 
 /// `smt characters`.
