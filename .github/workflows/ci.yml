@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    name: ci (lint, test sqlite, test postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: silvermere
+          POSTGRES_PASSWORD: silvermere
+          POSTGRES_DB: silvermere
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U silvermere"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: test (sqlite)
+        run: cargo test --locked
+      - name: test (postgres)
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+        env:
+          SILVERMERE_DATABASE_URL: "postgres://silvermere:silvermere@127.0.0.1:5432/silvermere"

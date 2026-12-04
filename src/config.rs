@@ -1,0 +1,323 @@
+//! The configuration file: which database, and how to reach it.
+//!
+//! ```toml
+//! database = "sqlite"            # or "postgres"; --sl and --pg override it
+//!
+//! [sqlite]
+//! path = "/srv/silvermere/data/silvermere.db"
+//!
+//! [postgres]
+//! host = "localhost"             # the default
+//! port = 5432                    # the default
+//! database = "silvermere"        # the default
+//! user = "silvermere"            # -u/--user overrides it
+//! password = "secret"            # -p/--password overrides it
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::cli::Cli;
+use crate::{Error, Result};
+
+/// Which database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// The `[sqlite]` file.
+    Sqlite,
+    /// The `[postgres]` server.
+    Postgres,
+}
+
+/// The `[sqlite]` table.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sqlite {
+    /// The database file.
+    pub path: PathBuf,
+}
+
+/// The `[postgres]` table.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Postgres {
+    #[serde(default = "localhost")]
+    pub host: String,
+    #[serde(default = "pg_port")]
+    pub port: u16,
+    #[serde(default = "silvermere")]
+    pub database: String,
+    pub user: Option<String>,
+    pub password: Option<String>,
+}
+
+fn localhost() -> String {
+    "localhost".into()
+}
+fn pg_port() -> u16 {
+    5432
+}
+fn silvermere() -> String {
+    "silvermere".into()
+}
+
+/// The file as written.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    pub database: Option<Backend>,
+    pub sqlite: Option<Sqlite>,
+    pub postgres: Option<Postgres>,
+}
+
+/// The file with the command line's overrides applied.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub backend: Backend,
+    pub sqlite: Option<Sqlite>,
+    pub postgres: Option<Postgres>,
+}
+
+/// The configuration file to read: `--config`, then `$SMT_CONFIG`, then `./smt.toml`,
+/// then `smt/smt.toml` in the user's configuration directory.
+pub fn find(cli: &Cli) -> Result<PathBuf> {
+    if let Some(p) = &cli.config {
+        return Ok(p.clone());
+    }
+    if let Some(p) = std::env::var_os("SMT_CONFIG") {
+        return Ok(PathBuf::from(p));
+    }
+    let mut tried = vec![PathBuf::from("smt.toml")];
+    if let Some(dir) = dirs::config_dir() {
+        tried.push(dir.join("smt").join("smt.toml"));
+    }
+    if let Some(p) = tried.iter().find(|p| p.is_file()) {
+        return Ok(p.clone());
+    }
+    let tried: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
+    Err(Error::Config(format!(
+        "no configuration file: give --config or set SMT_CONFIG (looked for {})",
+        tried.join(" and ")
+    )))
+}
+
+/// Reads the configuration and applies `--pg`/`--sl`, `-u` and `-p`.
+pub fn load(cli: &Cli) -> Result<Config> {
+    let path = find(cli)?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
+    let file = parse(&text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
+    apply(file, cli)
+}
+
+/// Parses the text of a configuration file.
+pub fn parse(text: &str) -> std::result::Result<File, toml::de::Error> {
+    toml::from_str(text)
+}
+
+/// The file with the command line's overrides.
+pub fn apply(file: File, cli: &Cli) -> Result<Config> {
+    let backend = if cli.pg {
+        Backend::Postgres
+    } else if cli.sl {
+        Backend::Sqlite
+    } else {
+        match (file.database, &file.sqlite, &file.postgres) {
+            (Some(b), _, _) => b,
+            (None, Some(_), None) => Backend::Sqlite,
+            (None, None, Some(_)) => Backend::Postgres,
+            _ => {
+                return Err(Error::Config(
+                    "the configuration needs `database = \"sqlite\"` or `\"postgres\"` \
+                     (or give --sl or --pg)"
+                        .into(),
+                ));
+            }
+        }
+    };
+    let mut postgres = file.postgres;
+    if cli.user.is_some() || cli.password.is_some() {
+        if backend != Backend::Postgres {
+            return Err(Error::Config(
+                "-u/--user and -p/--password are for PostgreSQL".into(),
+            ));
+        }
+        let pg = postgres.get_or_insert_with(|| Postgres {
+            host: localhost(),
+            port: pg_port(),
+            database: silvermere(),
+            user: None,
+            password: None,
+        });
+        if let Some(u) = &cli.user {
+            pg.user = Some(u.clone());
+        }
+        if let Some(p) = &cli.password {
+            pg.password = Some(p.clone());
+        }
+    }
+    Ok(Config {
+        backend,
+        sqlite: file.sqlite,
+        postgres,
+    })
+}
+
+impl Config {
+    /// The connection URL of the chosen database.
+    pub fn url(&self) -> Result<String> {
+        match self.backend {
+            Backend::Sqlite => {
+                let s = self.sqlite.as_ref().ok_or_else(|| {
+                    Error::Config("the configuration has no [sqlite] table".into())
+                })?;
+                sqlite_url(&s.path)
+            }
+            Backend::Postgres => {
+                let p = self.postgres.as_ref().ok_or_else(|| {
+                    Error::Config("the configuration has no [postgres] table".into())
+                })?;
+                Ok(postgres_url(p))
+            }
+        }
+    }
+}
+
+/// An existing SQLite file opened for reading and writing (never created: a wrong path is
+/// an error, not a new empty world).
+fn sqlite_url(path: &Path) -> Result<String> {
+    if !path.is_file() {
+        return Err(Error::Config(format!(
+            "no SQLite database at {}",
+            path.display()
+        )));
+    }
+    let p = path.display().to_string().replace('\\', "/");
+    Ok(format!("sqlite:{p}?mode=rw"))
+}
+
+fn postgres_url(p: &Postgres) -> String {
+    let auth = match (&p.user, &p.password) {
+        (Some(u), Some(pw)) => format!("{}:{}@", encode(u), encode(pw)),
+        (Some(u), None) => format!("{}@", encode(u)),
+        (None, Some(pw)) => format!(":{}@", encode(pw)),
+        (None, None) => String::new(),
+    };
+    format!(
+        "postgres://{auth}{}:{}/{}",
+        p.host,
+        p.port,
+        encode(&p.database)
+    )
+}
+
+/// Percent-encodes everything but the URL's unreserved characters.
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn cli(args: &[&str]) -> Cli {
+        let mut v = vec!["smt"];
+        v.extend_from_slice(args);
+        v.push("characters");
+        Cli::parse_from(v)
+    }
+
+    const BOTH: &str = r#"
+database = "sqlite"
+[sqlite]
+path = "w.db"
+[postgres]
+user = "sm"
+password = "p@ss word"
+"#;
+
+    #[test]
+    fn the_file_picks_the_database_and_the_flags_override_it() {
+        let f = || parse(BOTH).unwrap();
+        assert_eq!(apply(f(), &cli(&[])).unwrap().backend, Backend::Sqlite);
+        let pg = apply(f(), &cli(&["--pg"])).unwrap();
+        assert_eq!(pg.backend, Backend::Postgres);
+        assert_eq!(
+            pg.url().unwrap(),
+            "postgres://sm:p%40ss%20word@localhost:5432/silvermere"
+        );
+        let file = parse("database = \"postgres\"\n[sqlite]\npath = \"w.db\"").unwrap();
+        assert_eq!(
+            apply(file, &cli(&["--sl"])).unwrap().backend,
+            Backend::Sqlite
+        );
+    }
+
+    #[test]
+    fn pg_and_sl_cant_both_be_given() {
+        let mut v = vec!["smt", "--pg", "--sl", "characters"];
+        assert!(Cli::try_parse_from(&v).is_err());
+        v.retain(|a| *a != "--sl");
+        assert!(Cli::try_parse_from(&v).is_ok());
+    }
+
+    #[test]
+    fn user_and_password_override_the_file() {
+        let c = apply(
+            parse(BOTH).unwrap(),
+            &cli(&["--pg", "-u", "root", "-p", "x"]),
+        )
+        .unwrap();
+        assert_eq!(
+            c.url().unwrap(),
+            "postgres://root:x@localhost:5432/silvermere"
+        );
+        let c = apply(
+            parse("[postgres]\nhost = \"db\"\nport = 6000\ndatabase = \"w\"").unwrap(),
+            &cli(&["--user", "me"]),
+        )
+        .unwrap();
+        assert_eq!(c.url().unwrap(), "postgres://me@db:6000/w");
+    }
+
+    #[test]
+    fn user_and_password_are_for_postgres() {
+        let e = apply(parse(BOTH).unwrap(), &cli(&["-u", "root"])).unwrap_err();
+        assert!(e.to_string().contains("for PostgreSQL"), "{e}");
+    }
+
+    #[test]
+    fn one_table_is_enough_and_two_need_a_choice() {
+        let c = apply(parse("[sqlite]\npath = \"w.db\"").unwrap(), &cli(&[])).unwrap();
+        assert_eq!(c.backend, Backend::Sqlite);
+        let f = parse("[sqlite]\npath = \"w.db\"\n[postgres]\n").unwrap();
+        assert!(apply(f, &cli(&[])).is_err());
+    }
+
+    #[test]
+    fn a_missing_sqlite_file_is_an_error_not_a_new_world() {
+        let c = apply(parse("[sqlite]\npath = \"no/such.db\"").unwrap(), &cli(&[])).unwrap();
+        assert!(
+            c.url()
+                .unwrap_err()
+                .to_string()
+                .contains("no SQLite database")
+        );
+    }
+
+    #[test]
+    fn unknown_keys_are_refused() {
+        assert!(parse("[sqlite]\npaht = \"w.db\"").is_err());
+    }
+}

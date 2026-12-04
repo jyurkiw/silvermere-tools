@@ -1,3 +1,61 @@
 # silvermere-tools
 
 `smt` (silvermere manipulation tools): one command line for looking at and changing a [silvermere](https://github.com/jyurkiw/silvermere-lua) world's database, on SQLite or PostgreSQL.
+
+> **Stop the server before changing anything.** silvermere keeps the world in memory and writes it back as it runs, so a change smt makes while the server is up is overwritten. Looking is safe at any time.
+
+## Install
+
+```sh
+cargo install --git https://github.com/jyurkiw/silvermere-tools
+```
+
+## Configuration
+
+smt reads a TOML file that says which database to use and how to reach it. It looks for, in order:
+
+1. `--config <file>`
+2. `$SMT_CONFIG`
+3. `smt.toml` in the current directory
+4. `smt/smt.toml` in your configuration directory (`~/.config` on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on macOS)
+
+```toml
+database = "sqlite"            # or "postgres"
+
+[sqlite]
+path = "/srv/silvermere/data/silvermere.db"
+
+[postgres]
+host = "localhost"             # the default
+port = 5432                    # the default
+database = "silvermere"        # the default
+user = "silvermere"
+password = "secret"
+```
+
+With only one of `[sqlite]` and `[postgres]`, `database` can be left out.
+
+| Option | |
+|---|---|
+| `--sl` | Use the `[sqlite]` database, whatever `database` says. |
+| `--pg` | Use the `[postgres]` database. Not with `--sl`. |
+| `-u`, `--user` | The PostgreSQL user, over the file's. |
+| `-p`, `--password` | The PostgreSQL password, over the file's. |
+
+smt never creates a database: a wrong SQLite path is an error.
+
+## Commands
+
+| Command | |
+|---|---|
+| `smt characters` | Every character's ID and full name. |
+
+`smt help <command>` (or `--help` on any command) shows its options.
+
+## Development
+
+`cargo test` runs against a fresh SQLite database. To run the tests against PostgreSQL, as CI also does, set `SILVERMERE_DATABASE_URL` to a server where the user may create databases:
+
+```sh
+SILVERMERE_DATABASE_URL=postgres://silvermere:silvermere@localhost:5432/silvermere cargo test
+```
