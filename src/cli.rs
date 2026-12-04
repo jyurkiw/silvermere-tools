@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// smt (silvermere manipulation tools): look at and change a silvermere world's database.
 ///
@@ -73,4 +73,38 @@ pub enum CharacterAction {
     Full,
     /// As `smt characters locations`, for this character.
     Locations,
+    /// Give the character coins or experience.
+    Add {
+        /// What to add.
+        what: Gain,
+        /// How much.
+        amount: u64,
+    },
+    /// Change something about the character.
+    Set {
+        #[command(subcommand)]
+        what: SetWhat,
+    },
+}
+
+/// What `add` gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Gain {
+    Copper,
+    Silver,
+    Gold,
+    Platinum,
+    Runic,
+    /// Experience.
+    Xp,
+}
+
+/// What `set` changes.
+#[derive(Debug, Clone, Subcommand)]
+pub enum SetWhat {
+    /// Move the character to a room, written map/room (e.g. 1/14). The room must exist.
+    Location {
+        /// map/room
+        place: String,
+    },
 }

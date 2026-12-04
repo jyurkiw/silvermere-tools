@@ -52,6 +52,9 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt characters full` | ID, name, class, level, map, room, wealth, experience, experience to the next level and alignment. |
 | `smt characters locations` | ID, name, map, room and the room's name. |
 | `smt character <who>` | One character, as `smt characters`. Add `full` or `locations` for those views. |
+| `smt character <who> add <coin> <number>` | Give coins: `copper`, `silver`, `gold`, `platinum` or `runic`. A character holds at most 4,294,967,295 of each. |
+| `smt character <who> add xp <number>` | Give experience, as the game adds it (with no training cap). |
+| `smt character <who> set location <map/room>` | Move the character, e.g. `1/14`. The map and room must exist. |
 
 `<who>` is a character ID or a first name, case ignored. Part of a name will do: the first character, by ID, whose first name starts with it. A whole name always wins over a partial one.
 
