@@ -44,6 +44,14 @@ pub enum Command {
         #[command(subcommand)]
         action: ItemAction,
     },
+    /// The maps and their rooms: `smt map list`, `smt map <map> list`, `smt map <map> search
+    /// <pattern>`.
+    Map {
+        /// The map number (not for `smt map list`).
+        map: Option<String>,
+        #[command(subcommand)]
+        action: MapAction,
+    },
     /// The monsters of the world.
     #[command(visible_alias = "mon")]
     Monster {
@@ -81,6 +89,17 @@ pub enum ItemAction {
         #[arg(default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         count: u32,
     },
+}
+
+/// `smt map [map] ...`.
+#[derive(Debug, Clone, Subcommand)]
+pub enum MapAction {
+    /// Without a map: each map's number, room count and most common room name (the world
+    /// has no map names). With one: its room names and how many rooms have each.
+    List,
+    /// The map's rooms whose name matches (as monster search): room number, name, the
+    /// room's own monster and whether it's a lair.
+    Search { pattern: String },
 }
 
 /// `smt monster ...`.

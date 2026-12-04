@@ -12,11 +12,12 @@ pub mod db;
 pub mod inventory;
 pub mod items;
 pub mod lookup;
+pub mod maps;
 pub mod monsters;
 pub mod table;
 pub mod wealth;
 
-use cli::{CharacterAction, Cli, Command, ItemAction, MonsterAction, SetWhat, View};
+use cli::{CharacterAction, Cli, Command, ItemAction, MapAction, MonsterAction, SetWhat, View};
 
 /// What can go wrong.
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +80,14 @@ pub async fn run(cli: Cli) -> Result<String> {
                 character,
                 count,
             } => inventory::remove(&db, item, character, *count).await,
+        },
+        Command::Map { map, action } => match (map, action) {
+            (None, MapAction::List) => maps::list(&db).await,
+            (Some(m), MapAction::List) => maps::names(&db, m).await,
+            (Some(m), MapAction::Search { pattern }) => maps::search(&db, m, pattern).await,
+            (None, MapAction::Search { .. }) => Err(Error::Invalid(
+                "which map? smt map <map> search <pattern>".into(),
+            )),
         },
         Command::Monster { action } => match action {
             MonsterAction::Search { pattern } => monsters::search(&db, pattern).await,

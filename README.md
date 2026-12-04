@@ -67,6 +67,10 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt item grant <item> <character> [number]` | Put copies of an item (by number or name, 1 by default) into a character's inventory. A key goes on the key ring. |
 | `smt item remove <item> <character> [number]` | Take up to that many copies out of the inventory, then the key ring. |
 
+| `smt map list` | Each map's number, room count and most common room name. The world records no map names. |
+| `smt map <map> list` | The map's room names, and how many rooms have each. |
+| `smt map <map> search <pattern>` | The map's rooms whose name matches: room number, name, the room's own monster (its NPC) and whether it's a lair. |
+
 Grant and remove change the character the way the game's own giving and taking do:
 
 - A new copy has the item's charges. The weight carried goes up or down with it.
