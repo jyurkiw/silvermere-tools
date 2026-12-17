@@ -194,6 +194,10 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/style.css", get(|| async { asset("text/css", STYLE) }))
         .route("/d3.min.js", get(|| async { asset("text/javascript", D3) }))
+        .route(
+            "/favicon.svg",
+            get(|| async { asset("image/svg+xml", FAVICON) }),
+        )
         .route("/api/meta", get(meta))
         .route("/api/search", get(search))
         .route("/api/items", get(items))
@@ -224,6 +228,7 @@ const APP_JS: &str = include_str!("assets/app.js");
 const STYLE: &str = include_str!("assets/style.css");
 /// d3 7.9.0 (ISC licence, https://d3js.org), for the map's pan and zoom.
 const D3: &str = include_str!("assets/d3.min.js");
+const FAVICON: &str = include_str!("assets/favicon.svg");
 
 fn asset(ty: &'static str, body: &'static str) -> Response {
     (

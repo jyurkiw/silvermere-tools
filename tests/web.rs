@@ -490,6 +490,11 @@ async fn the_map_lays_rooms_out_north_up() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert!(js.contains("d3js.org v7"));
+    let (status, icon) = c
+        .call(Request::get("/favicon.svg").body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(icon.starts_with("<svg"));
 }
 
 #[tokio::test]

@@ -4,6 +4,10 @@ import { test, expect } from './fixtures';
 test('the header and tabs show the world', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveTitle('silvermere world');
+  const icon = await page.request.get('/favicon.svg');
+  expect(icon.ok()).toBe(true);
+  expect(icon.headers()['content-type']).toContain('image/svg+xml');
+  await expect(page.locator('link[rel=icon]')).toHaveAttribute('href', '/favicon.svg');
   await expect(page.locator('#source')).not.toBeEmpty();
   await expect(page.locator('#loaded')).toContainText('rooms from MudPlay set');
   const tabs = page.locator('#tabs');
