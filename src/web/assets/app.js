@@ -8,11 +8,13 @@ const TABS = [
   { key: 'items', label: 'Items', count: 'items' },
   { key: 'monsters', label: 'Monsters', count: 'monsters' },
   { key: 'rooms', label: 'Rooms', count: 'rooms' },
+  { key: 'classes', label: 'Classes', count: 'classes' },
+  { key: 'races', label: 'Races', count: 'races' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Shops', 'Spells', 'Classes', 'Races', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Shops', 'Spells', 'Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -74,6 +76,11 @@ function msg(m, label) {
 
 const text = (t) => (t && t.text ? `<pre class="desc">${esc(t.text)}</pre>` : '');
 const raw = (r) => (r ? `<details class="raw"><summary>Raw record</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>` : '');
+// An ANSI screen from the server (lines of runs {t, fg, bg, b}) as a terminal: the colours of
+// a DOS console, bold for the bright half.
+const screen = (lines) => `<pre class="term">${lines.map((runs) => runs.map((r) =>
+  `<span class="f${r.fg}${r.b ? 'b' : ''} k${r.bg}">${esc(r.t)}</span>`).join('')).join('\n')}</pre>`;
+
 const card = (title, body, wide) => (body ? `<div class="card${wide ? ' wide' : ''}"><h2>${esc(title)}</h2>${body}</div>` : '');
 const dl = (pairs) => {
   const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
@@ -84,7 +91,8 @@ const chips = (xs) => xs.map((x) => `<span class="chip">${x}</span>`).join('');
 
 function abilities(list) {
   if (!list || !list.length) return '';
-  return chips(list.map((a) => `${esc(a.name)} ${a.spell ? link(a.spell) : (a.value > 0 ? '+' : '') + a.value}`));
+  // A value of 0 is a flag (Bash 0: it can bash): the name alone says it.
+  return chips(list.map((a) => `${esc(a.name)}${a.spell ? ' ' + link(a.spell) : a.value ? ' ' + (a.value > 0 ? '+' : '') + a.value : ''}`));
 }
 
 function table(cols, rows) {
@@ -138,16 +146,18 @@ function options(names, selected, all) {
 
 const LISTS = {
   items: {
-    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'q'].includes(k))),
+    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'lvmin', 'lvmax', 'q'].includes(k))),
     filters: (q) => `
       <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
       <select data-f="type" aria-label="Type">${options(meta.enums.item_types, q.get('type'), 'Any type')}</select>
       ${q.get('type') === '1'
         ? `<select data-f="wpn" aria-label="Weapon type">${options(meta.enums.weapon_types, q.get('wpn'), 'Any weapon type')}</select>`
         : `<select data-f="worn" aria-label="Worn">${options(uniqueWorn(), q.get('worn'), 'Anywhere')}</select>`}
+      <label>Level <input type="number" min="0" data-f="lvmin" placeholder="from" value="${esc(q.get('lvmin') || '')}">
+        – <input type="number" min="0" data-f="lvmax" placeholder="to" value="${esc(q.get('lvmax') || '')}"></label>
       <label><input type="checkbox" data-f="limited" ${q.get('limited') === '1' ? 'checked' : ''}> limited</label>`,
     cols: (q) => {
-      const base = [['id', '#', 'n'], ['name', 'Name']];
+      const base = [['id', '#', 'n'], ['name', 'Name'], ['lvl', 'Lvl', 'n', 'lvl_text']];
       if (q.get('type') === '1') return [...base, ['wpn', 'Type'], ['dmg', 'Damage'], ['speed', 'Speed', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       if (q.get('type') === '0') return [...base, ['worn', 'Worn'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       return [...base, ['type', 'Type'], ['worn', 'Worn'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
@@ -165,6 +175,24 @@ const LISTS = {
     cols: () => [['id', '#', 'n'], ['name', 'Name'], ['xp', 'XP', 'n'], ['hp', 'HP', 'n'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['align', 'Alignment']],
     key: (r) => [r.id],
   },
+};
+
+const pct = (n) => (n > 0 ? '+' : '') + n + '%';
+
+LISTS.classes = {
+  url: (q) => 'classes?' + new URLSearchParams([...q].filter(([k]) => k === 'q')),
+  filters: (q) => `<input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['magic', 'Magic'], ['weapons', 'Weapons'], ['armour', 'Armour'], ['combat', 'Combat', 'n'], ['exp', 'Exp', 'n', 'exp_pct']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, exp_pct: pct(r.exp) })),
+};
+
+LISTS.races = {
+  url: (q) => 'races?' + new URLSearchParams([...q].filter(([k]) => k === 'q')),
+  filters: (q) => `<input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['exp', 'Exp', 'n', 'exp_pct'], ['hp', 'HP/level', 'n'], ['cp', 'CP', 'n']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, exp_pct: pct(r.exp) })),
 };
 
 // The worn locations, each name once (the game's list repeats some), by first code.
@@ -196,7 +224,7 @@ async function drawList(tab, r) {
     cache.set(url, rows);
   }
   if (el.dataset.url !== url) return; // a newer route drew meanwhile
-  drawRows(L.cols(r.q), rows, tab, r);
+  drawRows(L.cols(r.q), L.shape ? L.shape(rows) : rows, tab, r);
 }
 
 function drawRows(cols, rows, tab, r) {
@@ -252,9 +280,10 @@ function bindFilters(el, tab, r) {
       if (v) q.set(f, v); else q.delete(f);
       go(tab, route().parts, q);
     };
-    input.addEventListener(input.type === 'search' ? 'input' : 'change', () => {
+    const typed = input.type === 'search' || input.type === 'number';
+    input.addEventListener(typed ? 'input' : 'change', () => {
       clearTimeout(t);
-      t = setTimeout(apply, input.type === 'search' ? 200 : 0);
+      t = setTimeout(apply, typed ? 300 : 0);
     });
   });
 }
@@ -429,6 +458,56 @@ const DETAILS = {
       ${card('Where', where || '<span class="muted">No lair makes it and it’s no room’s NPC.</span>')}
       ${card('Description and text', talk, true)}
     </div>${raw(v.raw)}`;
+  },
+
+  classes(v) {
+    const sub = [`${pct(v.exp)} experience`, v.magic === 'None' ? 'no magic' : v.magic, `#${v.id}`].join(' · ');
+    const stats = dl([
+      ['Hit points', `${num(v.hp_base)} a level, plus up to ${num(v.hp_random)} at random`],
+      ['Experience', pct(v.exp)],
+      ['Combat', num(v.combat)],
+      ['Weapons', esc(v.weapons)],
+      ['Armour', `up to ${esc(v.armour)}`],
+      ['Magic', v.magery === 'None' ? 'none' : `${esc(v.magery)}, level ${v.magelvl}`],
+      ['Characters', num(v.characters)],
+    ]);
+    const titles = v.titles && v.titles.length
+      ? table(['Levels', 'Title'], v.titles.map((t) => [t.from === t.to ? t.from : `${t.from}–${t.to}`, esc(t.male) + (t.female ? ` <span class="muted">/ ${esc(t.female)}</span>` : '')]))
+        + `<p class="muted">Past level ${v.titles[v.titles.length - 1].to}, the game's built-in title.</p>`
+      : '';
+    const trainers = table(['Trainer', 'Levels', 'Where'], v.trainers.map((t) => [link(t.shop), `${t.min}–${t.max}`, links(t.rooms)]));
+    const spells = table(['Spell', 'Command', 'Level', 'Magic level', 'Mana'], v.spells.map((s) => [link(s.spell), esc(s.short), s.level, s.magelvl, s.mana]));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Class', stats)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card('Trained at', trainers)}
+    </div>
+    <div class="pair">
+      ${card('Level titles', titles)}
+      ${v.help ? card('Help', screen(v.help)) : ''}
+    </div>
+    <div class="cards">
+      ${card(`Spells it can cast (${v.spells.length})`, spells, true)}
+      ${card(`Items only some classes may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
+    </div>${raw(v.raw)}`;
+  },
+
+  races(v) {
+    const sub = [`${pct(v.exp)} experience`, `#${v.id}`].join(' · ');
+    const stats = dl([
+      ['Experience', pct(v.exp)],
+      ['Hit points', `${v.hp > 0 ? '+' : ''}${num(v.hp)} a level`],
+      ['Character points', `${num(v.cp)} to start`],
+      ['Characters', num(v.characters)],
+    ]);
+    const range = table(['Stat', 'Min', 'Max'], v.stats.map((s) => [esc(s.stat), num(s.min), num(s.max)]));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Race', stats)}
+      ${card('Stats', range)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card(`Items only some races may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
+    </div>
+    ${v.help ? `<div class="solo">${card('Help', screen(v.help))}</div>` : ''}${raw(v.raw)}`;
   },
 
   rooms(v) {

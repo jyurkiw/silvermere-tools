@@ -87,6 +87,7 @@ button:hover { border-color: var(--accent); }
 
 .filters { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 10px; }
 .filters input[type=search] { flex: 1 1 160px; }
+.filters input[type=number] { width: 5em; }
 .filters label { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--muted); }
 .count { color: var(--muted); font-size: 12.5px; margin: 0 0 6px; }
 
@@ -108,6 +109,17 @@ table.rows tr.sel td { background: var(--sel); box-shadow: inset 0 0 0 0 var(--a
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 .card.wide { grid-column: 1 / -1; }
+/* Level titles beside the help screen: the screen is 80 columns, laid out for a full-size
+   desktop window. */
+.pair { display: grid; grid-template-columns: minmax(260px, 1fr) max-content; gap: 12px; margin: 12px 0; align-items: start; }
+.solo { display: grid; grid-template-columns: max-content; margin: 12px 0; }
+.term { margin: 0; padding: 8px 10px; background: #000; border-radius: 4px; font: 13px/1.25 Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace; white-space: pre; color: #aaa; }
+.term .f0 { color: #000; } .term .f1 { color: #a00; } .term .f2 { color: #0a0; } .term .f3 { color: #a50; }
+.term .f4 { color: #00a; } .term .f5 { color: #a0a; } .term .f6 { color: #0aa; } .term .f7 { color: #aaa; }
+.term .f0b { color: #555; } .term .f1b { color: #f55; } .term .f2b { color: #5f5; } .term .f3b { color: #ff5; }
+.term .f4b { color: #55f; } .term .f5b { color: #f5f; } .term .f6b { color: #5ff; } .term .f7b { color: #fff; }
+.term .k1 { background: #a00; } .term .k2 { background: #0a0; } .term .k3 { background: #a50; }
+.term .k4 { background: #00a; } .term .k5 { background: #a0a; } .term .k6 { background: #0aa; } .term .k7 { background: #aaa; }
 .card h2 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .card dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
 .card dt { color: var(--muted); }

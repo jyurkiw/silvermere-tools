@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use silvermere_rules::economy::{amount_to_copper, buy_price, sell_price};
 use silvermere_types::enums::Currency;
 use silvermere_types::names::{
-    ABILITY_NAMES, ALIGNMENTS, ARMOUR_TYPES, CURRENCY_NAMES, FOLLOW_TYPES, MONSTER_TYPES,
-    ROOM_TYPES, WEAPON_TYPES, WORN_LOCATIONS,
+    ABILITY_NAMES, ALIGNMENTS, ARMOUR_TYPES, CURRENCY_NAMES, FOLLOW_TYPES, MAGERY_TYPES,
+    MONSTER_TYPES, ROOM_TYPES, WEAPON_CLASSES, WEAPON_TYPES, WORN_LOCATIONS,
 };
 
 use super::mudset::Ref;
@@ -35,6 +35,12 @@ const ITEM_WEAPON: i64 = 1;
 
 /// The shop type of a gang shop.
 const SHOP_GANG: i64 = 11;
+
+/// `ABL_MINLEVEL`: the level an item asks of its user.
+const ABILITY_MIN_LEVEL: i64 = 135;
+
+/// The shop type of a trainer.
+const SHOP_TRAINING: i64 = 8;
 
 fn missing(n: i64) -> String {
     format!("#{n} (missing)")
@@ -140,6 +146,19 @@ impl World {
         ))
     }
 
+    /// The level an item asks of its user: its `MinLevel` ability, 0 for none.
+    fn min_level(&self, item: i64) -> i64 {
+        self.item_abilities_of
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(|&i| self.item_abilities.row(i))
+            .filter(|a| a.i("ability") == ABILITY_MIN_LEVEL)
+            .map(|a| a.i("value"))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// `GET /api/items`.
     pub fn item_list(&self, q: &HashMap<String, String>) -> Value {
         let ty = q.get("type").and_then(|t| t.parse::<i64>().ok());
@@ -150,6 +169,9 @@ impl World {
             .and_then(|t| t.parse::<i64>().ok())
             .filter(|_| ty == Some(ITEM_WEAPON));
         let limited = q.get("limited").is_some_and(|v| v == "1");
+        // The minimum level, a range: no requirement counts as level 0.
+        let level = |k: &str| q.get(k).and_then(|t| t.trim().parse::<i64>().ok());
+        let (lvmin, lvmax) = (level("lvmin"), level("lvmax"));
         let rows: Vec<Value> = self
             .items
             .iter()
@@ -157,12 +179,19 @@ impl World {
             .filter(|r| worn.is_none_or(|w| r.i("worn") == w))
             .filter(|r| wpn.is_none_or(|w| r.i("wpntype") == w))
             .filter(|r| !limited || r.i("limit_copies") > 0)
+            .filter(|r| {
+                let lvl = self.min_level(r.i("number"));
+                lvmin.is_none_or(|m| lvl >= m) && lvmax.is_none_or(|m| lvl <= m)
+            })
             .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
             .map(|r| {
                 let weapon = r.i("item_type") == ITEM_WEAPON;
+                let lvl = self.min_level(r.i("number"));
                 json!({
                     "id": r.i("number"),
                     "name": r.s("name"),
+                    "lvl": lvl,
+                    "lvl_text": if lvl > 0 { lvl.to_string() } else { String::new() },
                     "type": named(CATEGORIES, r.i("item_type")),
                     "worn": (r.i("worn") != 0).then(|| named(WORN_LOCATIONS, r.i("worn"))),
                     "dmg": weapon.then(|| format!("{}-{}", r.i("mindmg"), r.i("maxdmg"))),
@@ -707,6 +736,140 @@ impl World {
         }))
     }
 
+    // ------------------------------------------------------------ classes and races
+
+    /// The items of `rows` (`item_classes` or `item_races` rows), as links.
+    fn items_of(&self, table: &super::raw::Table, rows: Option<&Vec<usize>>) -> Vec<Value> {
+        rows.into_iter()
+            .flatten()
+            .map(|&i| self.item_link(table.row(i).i("item")))
+            .collect()
+    }
+
+    /// `GET /api/classes`.
+    pub fn class_list(&self, q: &HashMap<String, String>) -> Value {
+        self.classes
+            .iter()
+            .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
+            .map(|r| {
+                json!({
+                    "id": r.i("number"),
+                    "name": r.s("name"),
+                    "magic": magic(r),
+                    "weapons": named(WEAPON_CLASSES, r.i("weapon")),
+                    "armour": named(ARMOUR_TYPES, r.i("armour")),
+                    "combat": r.i("combat"),
+                    "exp": r.i("exp"),
+                })
+            })
+            .collect()
+    }
+
+    /// `GET /api/classes/{n}`.
+    pub fn class(&self, n: i64) -> Option<Value> {
+        let r = self.classes.row(*self.class_ix.get(&n)?);
+        let (magery, magelvl) = (r.i("magery"), r.i("magelvl"));
+        // A caster casts the spells of its school up to its magery level. Spells of level 0
+        // are cast only by monsters and items, never learned.
+        let mut spells: Vec<R<'_>> = if magery == 0 {
+            Vec::new()
+        } else {
+            self.spells
+                .iter()
+                .filter(|s| {
+                    s.i("magery") == magery && s.i("magelvl") <= magelvl && s.i("level") > 0
+                })
+                .collect()
+        };
+        spells.sort_by(|a, b| (a.i("level"), a.s("name")).cmp(&(b.i("level"), b.s("name"))));
+        let spells: Vec<Value> = spells
+            .iter()
+            .map(|s| {
+                json!({"spell": self.spell_link(s.i("number")), "level": s.i("level"),
+                       "magelvl": s.i("magelvl"), "mana": s.i("mana"), "short": s.s("shortnm")})
+            })
+            .collect();
+        let trainers: Vec<Value> = self
+            .shops
+            .iter()
+            .filter(|s| s.i("shop_type") == SHOP_TRAINING && s.i("trainclass") == n)
+            .map(|s| {
+                let shop = s.i("number");
+                json!({"shop": self.shop_link(shop), "min": s.i("minlevel"), "max": s.i("maxlevel"),
+                       "rooms": self.rooms_json(self.xref.shop_rooms.get(&shop))})
+            })
+            .collect();
+        Some(json!({
+            "id": n,
+            "name": r.s("name"),
+            "exp": r.i("exp"),
+            "hp_base": r.i("basehp"),
+            "hp_random": r.i("hplevel"),
+            "magic": magic(r),
+            "magery": named(MAGERY_TYPES, magery),
+            "magelvl": magelvl,
+            "weapons": named(WEAPON_CLASSES, r.i("weapon")),
+            "armour": named(ARMOUR_TYPES, r.i("armour")),
+            "combat": r.i("combat"),
+            "abilities": self.abilities(&self.class_abilities, self.class_abilities_of.get(&n)),
+            "titles": self.text(r.i("titles")).map(titles),
+            "help": self.help_for(r.s("name")).map(super::ansi::render),
+            "spells": spells,
+            "trainers": trainers,
+            "items": self.items_of(&self.item_classes, self.items_of_class.get(&n)),
+            "characters": self.characters.iter().filter(|c| c.i("class") == n).count(),
+            "raw": r.raw(),
+        }))
+    }
+
+    /// `GET /api/races`.
+    pub fn race_list(&self, q: &HashMap<String, String>) -> Value {
+        self.races
+            .iter()
+            .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
+            .map(|r| {
+                json!({
+                    "id": r.i("number"),
+                    "name": r.s("name"),
+                    "exp": r.i("exp"),
+                    "hp": r.i("hpbonus"),
+                    "cp": r.i("basecp"),
+                })
+            })
+            .collect()
+    }
+
+    /// `GET /api/races/{n}`.
+    pub fn race(&self, n: i64) -> Option<Value> {
+        let r = self.races.row(*self.race_ix.get(&n)?);
+        let stats: Vec<Value> = [
+            ("Strength", "str"),
+            ("Intellect", "int"),
+            ("Willpower", "wil"),
+            ("Agility", "agi"),
+            ("Health", "hea"),
+            ("Charm", "cha"),
+        ]
+        .iter()
+        .map(|(name, c)| {
+            json!({"stat": name, "min": r.i(&format!("min{c}")), "max": r.i(&format!("max{c}"))})
+        })
+        .collect();
+        Some(json!({
+            "id": n,
+            "name": r.s("name"),
+            "exp": r.i("exp"),
+            "hp": r.i("hpbonus"),
+            "cp": r.i("basecp"),
+            "stats": stats,
+            "help": self.help_for(r.s("name")).map(super::ansi::render),
+            "abilities": self.abilities(&self.race_abilities, self.race_abilities_of.get(&n)),
+            "items": self.items_of(&self.item_races, self.items_of_race.get(&n)),
+            "characters": self.characters.iter().filter(|c| c.i("race") == n).count(),
+            "raw": r.raw(),
+        }))
+    }
+
     // ---------------------------------------------------------------------- search
 
     /// `GET /api/search?q=`: matches across items, monsters and rooms; `m/r` is a room.
@@ -747,6 +910,18 @@ impl World {
                             "link": self.monster_link(r.i("number"))}),
             );
         }
+        for (table, kind, link) in [
+            (
+                &self.classes,
+                "class",
+                Self::class_link as fn(&Self, i64) -> Value,
+            ),
+            (&self.races, "race", Self::race_link),
+        ] {
+            for r in table.iter().filter(|r| matches(r.s("name"), Some(q))) {
+                out.push(json!({"kind": kind, "hint": kind, "link": link(self, r.i("number"))}));
+            }
+        }
         if num.is_none() {
             for r in self
                 .rooms
@@ -777,6 +952,9 @@ impl World {
                 "monsters": self.monsters.len(),
                 "rooms": self.rooms.len(),
                 "maps": self.maps.len(),
+                "classes": self.classes.len(),
+                "help": self.help.len(),
+                "races": self.races.len(),
             },
             "enums": {
                 "item_types": CATEGORIES,
@@ -800,4 +978,56 @@ fn cost_u16(r: R<'_>) -> u16 {
 /// The experience a kill is worth: `exp` times `level`, as combat works it out.
 pub fn kill_xp(r: R<'_>) -> i64 {
     r.i("exp").max(0) * r.i("level")
+}
+
+/// A class's magic in words: "Mage 3", or "None".
+fn magic(r: R<'_>) -> String {
+    match r.i("magery") {
+        0 => "None".into(),
+        m => format!("{} {}", named(MAGERY_TYPES, m), r.i("magelvl")),
+    }
+}
+
+/// A class's title block as level ranges: line N is level N, `male|female`; blank lines
+/// don't count (as `class_title` reads it in the engine). Runs of the same title are joined.
+pub fn titles(block: &str) -> Value {
+    let mut out: Vec<(usize, usize, String, Option<String>)> = Vec::new();
+    for (i, line) in block
+        .split(['\r', '\n'])
+        .filter(|l| !l.is_empty())
+        .enumerate()
+    {
+        let level = i + 1;
+        let mut parts = line.splitn(2, '|');
+        let male = parts.next().unwrap_or("").trim_end().to_string();
+        let female = parts
+            .next()
+            .map(|f| f.split('|').next().unwrap_or("").trim_end().to_string())
+            .filter(|f| !f.is_empty());
+        match out.last_mut() {
+            Some(last) if last.2 == male && last.3 == female => last.1 = level,
+            _ => out.push((level, level, male, female)),
+        }
+    }
+    out.into_iter()
+        .map(|(from, to, male, female)| json!({"from": from, "to": to, "male": male, "female": female}))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_by_level_with_runs_joined() {
+        let t = titles("Apprentice\r\nNovice\r\n\r\nNovice\r\nLord|Lady\r\n");
+        assert_eq!(
+            t,
+            json!([
+                {"from": 1, "to": 1, "male": "Apprentice", "female": null},
+                {"from": 2, "to": 3, "male": "Novice", "female": null},
+                {"from": 4, "to": 4, "male": "Lord", "female": "Lady"},
+            ])
+        );
+    }
 }

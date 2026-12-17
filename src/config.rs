@@ -73,6 +73,8 @@ pub struct Web {
     pub mudplay_set: Option<PathBuf>,
     /// Read the world again this often, in seconds.
     pub reload: Option<u64>,
+    /// The server's assets folder (with `WCCMMHLP.MSG`, the help), for the classes' help.
+    pub assets: Option<PathBuf>,
 }
 
 /// The file as written.

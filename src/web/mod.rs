@@ -7,6 +7,7 @@
 //!
 //! The design is `designs/web-frontend-design.md`.
 
+pub mod ansi;
 pub mod mudset;
 pub mod raw;
 pub mod views;
@@ -40,6 +41,8 @@ pub struct Options {
     pub set: Option<PathBuf>,
     /// Read the world again this often, in seconds.
     pub reload: Option<u64>,
+    /// The server's assets folder, for the help.
+    pub assets: Option<PathBuf>,
 }
 
 /// What the handlers share.
@@ -47,6 +50,7 @@ pub struct App {
     db: Db,
     source: String,
     set: Option<PathBuf>,
+    assets: Option<PathBuf>,
     world: RwLock<Arc<World>>,
     reloading: tokio::sync::Mutex<()>,
     /// The host names the page answers to; `None`: any.
@@ -56,19 +60,21 @@ pub struct App {
 type Shared = Arc<App>;
 
 impl App {
-    /// Reads the world and makes the app. `hosts`: the host names to answer to (`None` for
-    /// any).
+    /// Reads the world and makes the app: the rooms from the MudPlay set `set`, the help from
+    /// the assets folder `assets`. `hosts`: the host names to answer to (`None` for any).
     pub async fn new(
         db: Db,
         source: String,
         set: Option<PathBuf>,
+        assets: Option<PathBuf>,
         hosts: Option<Vec<String>>,
     ) -> Result<Shared> {
-        let world = World::load(&db, source.clone(), set.as_deref()).await?;
+        let world = World::load(&db, source.clone(), set.as_deref(), assets.as_deref()).await?;
         Ok(Arc::new(App {
             db,
             source,
             set,
+            assets,
             world: RwLock::new(Arc::new(world)),
             reloading: tokio::sync::Mutex::new(()),
             hosts,
@@ -83,7 +89,13 @@ impl App {
     /// Reads the world again and swaps it in.
     pub async fn reload(&self) -> Result<()> {
         let _one_at_a_time = self.reloading.lock().await;
-        let w = World::load(&self.db, self.source.clone(), self.set.as_deref()).await?;
+        let w = World::load(
+            &self.db,
+            self.source.clone(),
+            self.set.as_deref(),
+            self.assets.as_deref(),
+        )
+        .await?;
         *self.world.write().expect("not poisoned") = Arc::new(w);
         Ok(())
     }
@@ -110,7 +122,14 @@ pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
             o.listen
         );
     }
-    let app = App::new(db, source, o.set.clone(), hosts_for(&o.listen)).await?;
+    let app = App::new(
+        db,
+        source,
+        o.set.clone(),
+        o.assets.clone(),
+        hosts_for(&o.listen),
+    )
+    .await?;
     report(&app.world());
     if let Some(secs) = o.reload.filter(|&s| s > 0) {
         let app = app.clone();
@@ -148,6 +167,11 @@ fn report(w: &World) {
         (None, Some(e)) => eprintln!("smt: {e}; rooms from the database instead"),
         (None, None) => eprintln!("smt: rooms from the database (no MudPlay set given)"),
     }
+    match (&w.help_error, w.help.len()) {
+        (Some(e), _) => eprintln!("smt: no help: {e}"),
+        (None, 0) => eprintln!("smt: no help (no assets folder given)"),
+        (None, n) => eprintln!("smt: {n} help topics"),
+    }
     eprintln!(
         "smt: {} items, {} monsters, {} rooms on {} maps",
         w.items.len(),
@@ -172,6 +196,10 @@ pub fn router(app: Shared) -> Router {
         .route("/api/items/{n}", get(item))
         .route("/api/monsters", get(monsters))
         .route("/api/monsters/{n}", get(monster))
+        .route("/api/classes", get(classes))
+        .route("/api/classes/{n}", get(class))
+        .route("/api/races", get(races))
+        .route("/api/races/{n}", get(race))
         .route("/api/maps", get(maps))
         .route("/api/maps/{map}/rooms", get(map_rooms))
         .route("/api/rooms/{map}/{room}", get(room))
@@ -239,6 +267,22 @@ async fn monsters(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn monster(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
     found(a.world().monster(n), || format!("no monster {n}"))
+}
+
+async fn classes(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().class_list(&q))
+}
+
+async fn class(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().class(n), || format!("no class {n}"))
+}
+
+async fn races(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().race_list(&q))
+}
+
+async fn race(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().race(n), || format!("no race {n}"))
 }
 
 async fn maps(State(a): State<Shared>) -> Response {

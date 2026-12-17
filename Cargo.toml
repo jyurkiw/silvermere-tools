@@ -27,6 +27,7 @@ toml = "1"
 # packs' definitions (`smt mudplay-set` loads them over the world as the server does).
 silvermere-db = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
 silvermere-rules = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
+silvermere-text = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
 silvermere-script = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
 silvermere-types = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
 
