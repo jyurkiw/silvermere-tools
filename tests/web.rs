@@ -460,6 +460,12 @@ async fn the_map_lays_rooms_out_north_up() {
     let (shop, camp) = (at(1), at(2));
     assert_eq!((camp.0, camp.1), (shop.0, shop.1 - 1), "north is up");
     assert_eq!(rooms.iter().find(|r| r["room"] == 2).unwrap()["lair"], true);
+    let shop_of = |n: i64| rooms.iter().find(|r| r["room"] == n).unwrap()["shop"].clone();
+    assert_eq!(
+        (shop_of(1), shop_of(2)),
+        (json!(5), json!(0)),
+        "the shop's number, for its links"
+    );
     let link = &map["links"][0];
     assert_eq!(link["kind"], "adjacent");
     assert_eq!(link["one_way"], true, "the camp has no way back");

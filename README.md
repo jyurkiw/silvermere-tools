@@ -154,6 +154,8 @@ The Shops tab lists the shops by zone (the map their rooms are on), type and nam
 - **Sells:** each item on its shelves, with price (cost plus markup, at Charm 50), live stock against the ceiling, and how the slot restocks.
 - **Buys:** each item the shop will take and what it pays. A shop buys only what one of its slots lists. A slot with a ceiling of 0 never holds stock, so the shop buys that item and never sells it; those are marked "buys only".
 
+On the map, a shop room's sidebar, hover card and right-click menu link to its shop.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development

@@ -757,7 +757,8 @@ function openMenu(r, x, y) {
     ${items.length ? items.join('') : '<button type="button" disabled>No exits off this map</button>'}
     <div class="sep"></div>
     <button type="button" role="menuitem" data-act="pick">Pick this room</button>
-    <button type="button" role="menuitem" data-act="rooms">Open in Rooms tab</button>`;
+    <button type="button" role="menuitem" data-act="rooms">Open in Rooms tab</button>
+    ${r.shop ? '<button type="button" role="menuitem" data-act="shop">Open shop</button>' : ''}`;
   el.hidden = false;
   // keep it inside the map
   const w = $('mapwrap');
@@ -766,6 +767,8 @@ function openMenu(r, x, y) {
   el.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => leave(r.off[+b.dataset.i])));
   el.querySelector('[data-act=pick]').addEventListener('click', () => { closeMenu(); go('map', [r.map, r.room]); });
   el.querySelector('[data-act=rooms]').addEventListener('click', () => { closeMenu(); go('rooms', [r.map, r.room]); });
+  const shop = el.querySelector('[data-act=shop]');
+  if (shop) shop.addEventListener('click', () => { closeMenu(); go('shops', [r.shop]); });
   (el.querySelector('button:not(:disabled)') || el).focus();
   hoverAt(null);
 }
@@ -826,7 +829,8 @@ async function showCard(r) {
     const s = v.spawns;
     const spawns = s ? `<h4>Monsters it makes</h4><p class="rule" style="margin:0 0 3px">${esc(s.note)}${s.max ? `; ${s.max} at most` : ''}.</p>${s.monsters.map(link).join(', ')}` : '';
     const npc = v.npc ? `<h4>Its own monster</h4>${link(v.npc)}` : '';
-    const body = section('Hidden exits', hidden) + section('Doors and locks', locks) + section('Traps', traps)
+    const shop = v.shop ? `<h4>Shop</h4>${link(v.shop)}` : '';
+    const body = shop + section('Hidden exits', hidden) + section('Doors and locks', locks) + section('Traps', traps)
       + section('Other exits that ask something', other) + spawns + npc;
     return `<h3>${esc(v.name || 'Unnamed room')}</h3><div class="muted">Map ${v.map} · Room ${v.room}${v.db && v.db.type && v.db.type !== 'Normal' ? ' · ' + esc(v.db.type) : ''}</div>
       ${body || '<p class="muted">Nothing hidden, locked or trapped, and no monsters made here.</p>'}`;
@@ -960,9 +964,11 @@ async function drawPanel(key) {
   if (el.dataset.key !== key) return;
   const onMap = (to) => `<a href="${href('map', [to.map, to.room])}">${esc(to.name)}</a> <span class="muted">${to.map}/${to.room}</span>`;
   const exits = v.exits.map((e) => `<tr><td>${esc(e.dir)}</td><td>${e.to ? onMap(e.to) : '<span class="muted">(action)</span>'}</td><td class="muted">${e.kind === 'Normal' ? '' : esc(e.kind)}</td></tr>`).join('');
-  const marks = [v.lair && 'lair', v.shop && 'shop', v.npc && 'NPC', v.spell && 'room spell'].filter(Boolean);
+  const marks = [v.lair && 'lair', v.npc && 'NPC', v.spell && 'room spell'].filter(Boolean);
+  const shop = v.shop && !v.shop.missing ? `<a class="button" href="${href('shops', [v.shop.id])}" title="What the shop sells and buys; the map stays as it is">Open shop</a>` : '';
   el.innerHTML = `<h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p>
-    <div class="actions"><a class="button" href="${href('rooms', [v.map, v.room])}" title="The room's page; the map stays as it is">Open in Rooms tab</a></div>
+    <div class="actions"><a class="button" href="${href('rooms', [v.map, v.room])}" title="The room's page; the map stays as it is">Open in Rooms tab</a> ${shop}</div>
+    ${v.shop ? `<p>Shop: ${link(v.shop)}</p>` : ''}
     ${marks.length ? chips(marks) : ''}
     <h2>Exits</h2>${exits ? `<table>${exits}</table>` : '<p class="muted">None.</p>'}
     <h2>Key</h2>${legend()}`;

@@ -720,7 +720,7 @@ fn layout_view(w: &World, g: &Graph, origin: Key) -> Value {
                 "y": c.1,
                 "name": r.name,
                 "lair": r.lair.is_some(),
-                "shop": r.shop != 0,
+                "shop": r.shop,
                 "spell": r.spell != 0,
                 "npc": r.npc != 0,
                 "up": has(Dir::U),
