@@ -1,0 +1,548 @@
+// smt serve: the page. Plain JS, no build step.
+//
+// Routes live in the hash: #/items, #/items/123?type=1&q=sword, #/monsters/5, #/rooms,
+// #/rooms/1, #/rooms/1/14. The list keeps its filters in the query; the detail is the path.
+'use strict';
+
+const TABS = [
+  { key: 'items', label: 'Items', count: 'items' },
+  { key: 'monsters', label: 'Monsters', count: 'monsters' },
+  { key: 'rooms', label: 'Rooms', count: 'rooms' },
+];
+// Kinds that will get tabs later; shown greyed so the shape of the site is clear.
+const LATER = ['Characters', 'Shops', 'Spells', 'Classes', 'Races', 'Gangs', 'Help'];
+// Kinds with a page of their own, for links.
+const PAGES = { item: 'items', monster: 'monsters' };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (n) => (n == null ? '' : Number(n).toLocaleString());
+
+let meta = null;
+const cache = new Map(); // list URL -> rows
+let sort = { key: null, up: false };
+
+async function api(path, opts) {
+  const r = await fetch('/api/' + path, opts);
+  const body = await r.json().catch(() => ({ error: r.statusText }));
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+// ------------------------------------------------------------------ routing
+
+function route() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = h.split('?');
+  const parts = path.split('/').filter(Boolean);
+  return { tab: parts[0] || 'items', parts: parts.slice(1), q: new URLSearchParams(qs || '') };
+}
+
+function href(tab, parts = [], q) {
+  const qs = q && [...q].length ? '?' + q.toString() : '';
+  return '#/' + [tab, ...parts].join('/') + qs;
+}
+
+function go(tab, parts, q) {
+  location.hash = href(tab, parts, q);
+}
+
+// ------------------------------------------------------------------ links
+
+function link(v) {
+  if (v == null) return '<span class="muted">—</span>';
+  if (v.t === 'room') {
+    const cls = v.missing ? ' class="missing"' : '';
+    return `<a${cls} href="${href('rooms', [v.map, v.room])}">${esc(v.name)}</a> <span class="muted">${v.map}/${v.room}</span>`;
+  }
+  const page = PAGES[v.t];
+  if (v.missing) return `<span class="missing">${esc(v.name)}</span>`;
+  if (page) return `<a href="${href(page, [v.id])}">${esc(v.name)}</a>`;
+  return `<span class="ref" title="${esc(v.t)} ${v.id}">${esc(v.name)}</span>`;
+}
+
+const links = (list) => (list && list.length ? list.map(link).join(', ') : '<span class="muted">none</span>');
+
+function msg(m, label) {
+  if (!m) return '';
+  if (m.missing) return `<div class="msg">${esc(label)}: <span class="missing">message ${m.number} missing</span></div>`;
+  const parts = [['you', m.actor], ['them', m.target], ['room', m.room]].filter(([, t]) => t && t.trim());
+  if (!parts.length) return '';
+  return `<div class="msg">${esc(label)}: ${parts.map(([w, t]) => `<b>${esc(t)}</b> <span class="muted">(${w})</span>`).join(' · ')}</div>`;
+}
+
+const text = (t) => (t && t.text ? `<pre class="desc">${esc(t.text)}</pre>` : '');
+const raw = (r) => (r ? `<details class="raw"><summary>Raw record</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>` : '');
+const card = (title, body, wide) => (body ? `<div class="card${wide ? ' wide' : ''}"><h2>${esc(title)}</h2>${body}</div>` : '');
+const dl = (pairs) => {
+  const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
+  return rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : '';
+};
+const live = '<span class="live" title="As of the last reload">live</span>';
+const chips = (xs) => xs.map((x) => `<span class="chip">${x}</span>`).join('');
+
+function abilities(list) {
+  if (!list || !list.length) return '';
+  return chips(list.map((a) => `${esc(a.name)} ${a.spell ? link(a.spell) : (a.value > 0 ? '+' : '') + a.value}`));
+}
+
+function table(cols, rows) {
+  if (!rows.length) return '';
+  return `<table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c ?? ''}</td>`).join('')}</tr>`).join('')}</table>`;
+}
+
+// ------------------------------------------------------------------ header & tabs
+
+function drawTabs(tab) {
+  const c = meta ? meta.counts : {};
+  $('tabs').innerHTML =
+    TABS.map((t) => `<a href="${href(t.key)}" class="${t.key === tab ? 'on' : ''}">${t.label}<i>${num(c[t.count])}</i></a>`).join('') +
+    LATER.map((l) => `<span title="Not built yet">${l}</span>`).join('');
+}
+
+function drawMeta() {
+  $('source').textContent = meta.source;
+  const at = new Date(meta.loaded_at * 1000);
+  let rooms = '';
+  if (meta.rooms_from.kind === 'set') rooms = ' · rooms from MudPlay set';
+  else if (meta.rooms_from.set_error) rooms = ' · rooms from database (set unreadable)';
+  $('loaded').textContent = `loaded ${at.toLocaleTimeString()}${rooms}`;
+  $('loaded').title = meta.rooms_from.kind === 'set'
+    ? meta.rooms_from.path
+    : meta.rooms_from.set_error || 'No MudPlay set given: rooms are from the database';
+}
+
+async function reload() {
+  const b = $('reload');
+  b.disabled = true;
+  b.textContent = 'Reading…';
+  try {
+    meta = await api('reload', { method: 'POST' });
+    cache.clear();
+    drawMeta();
+    render();
+  } catch (e) {
+    alert('Reload failed: ' + e.message);
+  } finally {
+    b.disabled = false;
+    b.textContent = 'Reload';
+  }
+}
+
+// ------------------------------------------------------------------ lists
+
+function options(names, selected, all) {
+  return `<option value="">${esc(all)}</option>` + names.map((n, i) => (n ? `<option value="${i}"${String(i) === selected ? ' selected' : ''}>${esc(n)}</option>` : '')).join('');
+}
+
+const LISTS = {
+  items: {
+    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'q'].includes(k))),
+    filters: (q) => `
+      <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
+      <select data-f="type" aria-label="Type">${options(meta.enums.item_types, q.get('type'), 'Any type')}</select>
+      ${q.get('type') === '1'
+        ? `<select data-f="wpn" aria-label="Weapon type">${options(meta.enums.weapon_types, q.get('wpn'), 'Any weapon type')}</select>`
+        : `<select data-f="worn" aria-label="Worn">${options(uniqueWorn(), q.get('worn'), 'Anywhere')}</select>`}
+      <label><input type="checkbox" data-f="limited" ${q.get('limited') === '1' ? 'checked' : ''}> limited</label>`,
+    cols: (q) => {
+      const base = [['id', '#', 'n'], ['name', 'Name']];
+      if (q.get('type') === '1') return [...base, ['wpn', 'Type'], ['dmg', 'Damage'], ['speed', 'Speed', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
+      if (q.get('type') === '0') return [...base, ['worn', 'Worn'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
+      return [...base, ['type', 'Type'], ['worn', 'Worn'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
+    },
+    key: (r) => [r.id],
+  },
+  monsters: {
+    url: (q) => 'monsters?' + new URLSearchParams([...q].filter(([k]) => ['type', 'align', 'undead', 'lair', 'q'].includes(k))),
+    filters: (q) => `
+      <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
+      <select data-f="type" aria-label="Type">${options(meta.enums.monster_types, q.get('type'), 'Any type')}</select>
+      <select data-f="align" aria-label="Alignment">${options(meta.enums.alignments, q.get('align'), 'Any alignment')}</select>
+      <label><input type="checkbox" data-f="undead" ${q.get('undead') === '1' ? 'checked' : ''}> undead</label>
+      <label><input type="checkbox" data-f="lair" ${q.get('lair') === '1' ? 'checked' : ''}> has lair</label>`,
+    cols: () => [['id', '#', 'n'], ['name', 'Name'], ['xp', 'XP', 'n'], ['hp', 'HP', 'n'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['align', 'Alignment']],
+    key: (r) => [r.id],
+  },
+};
+
+// The worn locations, each name once (the game's list repeats some), by first code.
+function uniqueWorn() {
+  const seen = new Set();
+  return meta.enums.worn.map((n, i) => (i === 0 || seen.has(n) ? '' : (seen.add(n), n)));
+}
+
+async function drawList(tab, r) {
+  const el = $('list');
+  if (tab === 'rooms') return drawRoomList(r);
+  const L = LISTS[tab];
+  const url = L.url(r.q);
+  const fresh = el.dataset.url !== url || el.dataset.tab !== tab;
+  if (fresh) {
+    el.dataset.url = url;
+    el.dataset.tab = tab;
+    el.innerHTML = `<div class="filters">${L.filters(r.q)}</div><p class="count" id="count"></p><div id="rows"><p class="empty">Loading…</p></div>`;
+    bindFilters(el, tab, r);
+  }
+  let rows = cache.get(url);
+  if (!rows) {
+    try {
+      rows = await api(url);
+    } catch (e) {
+      $('rows').innerHTML = `<p class="error">${esc(e.message)}</p>`;
+      return;
+    }
+    cache.set(url, rows);
+  }
+  if (el.dataset.url !== url) return; // a newer route drew meanwhile
+  drawRows(L.cols(r.q), rows, tab, r);
+}
+
+function drawRows(cols, rows, tab, r) {
+  const sel = r.parts.join('/');
+  const s = cols.find((c) => c[0] === sort.key) ? sort : { key: cols[0][0], up: true };
+  const sorted = [...rows].sort((a, b) => {
+    const x = a[s.key], y = b[s.key];
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), undefined, { numeric: true });
+    return s.up ? c : -c;
+  });
+  $('count').textContent = `${num(rows.length)} ${rows.length === 1 ? 'entry' : 'entries'}`;
+  const head = cols.map(([k, label, cls]) => `<th data-k="${k}" class="${cls || ''}${k === s.key ? ' sorted' + (s.up ? ' up' : '') : ''}">${esc(label)}</th>`).join('');
+  const body = sorted.map((row) => {
+    const key = LISTS[tab] ? LISTS[tab].key(row) : [row.room];
+    const parts = tab === 'rooms' ? [r.parts[0], row.room] : key;
+    return `<tr data-p="${parts.join('/')}" class="${parts.join('/') === sel ? 'sel' : ''}">${cols.map(([k, , cls, show]) => `<td class="${cls || ''}">${cell(row, k, show)}</td>`).join('')}</tr>`;
+  }).join('');
+  $('rows').innerHTML = rows.length ? `<table class="rows"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>` : '<p class="empty">Nothing matches.</p>';
+  $('rows').querySelectorAll('th').forEach((th) => th.addEventListener('click', () => {
+    sort = { key: th.dataset.k, up: s.key === th.dataset.k ? !s.up : true };
+    drawRows(cols, rows, tab, r);
+  }));
+  $('rows').querySelectorAll('tr[data-p]').forEach((tr) => tr.addEventListener('click', () => {
+    go(tab, tr.dataset.p.split('/'), route().q);
+  }));
+  const on = $('rows').querySelector('tr.sel');
+  if (on && !isVisible(on)) on.scrollIntoView({ block: 'center' });
+}
+
+function isVisible(el) {
+  const a = el.getBoundingClientRect(), b = $('list').getBoundingClientRect();
+  return a.top >= b.top && a.bottom <= b.bottom;
+}
+
+function cell(row, k, show) {
+  const v = row[show || k];
+  if (k === 'flags') return v;
+  if (v && typeof v === 'object') return link(v);
+  if (typeof v === 'number') return num(v);
+  return esc(v ?? '');
+}
+
+function bindFilters(el, tab, r) {
+  let t;
+  el.querySelectorAll('[data-f]').forEach((input) => {
+    const apply = () => {
+      const q = new URLSearchParams(route().q);
+      const f = input.dataset.f;
+      const v = input.type === 'checkbox' ? (input.checked ? '1' : '') : input.value;
+      if (tab === 'rooms' && f === 'map') return go('rooms', v ? [v] : []);
+      // A new item type: the worn and weapon type filters belong to the old one.
+      if (tab === 'items' && f === 'type') { q.delete('worn'); q.delete('wpn'); }
+      if (v) q.set(f, v); else q.delete(f);
+      go(tab, route().parts, q);
+    };
+    input.addEventListener(input.type === 'search' ? 'input' : 'change', () => {
+      clearTimeout(t);
+      t = setTimeout(apply, input.type === 'search' ? 200 : 0);
+    });
+  });
+}
+
+async function drawRoomList(r) {
+  const el = $('list');
+  const map = r.parts[0];
+  const q = r.q.get('q') || '';
+  const url = map ? `maps/${map}/rooms?q=${encodeURIComponent(q)}` : 'maps';
+  const fresh = el.dataset.url !== url || el.dataset.tab !== 'rooms';
+  if (!fresh && el.dataset.drawn === '1') {
+    el.querySelectorAll('tr[data-p]').forEach((tr) => tr.classList.toggle('sel', tr.dataset.p === r.parts.join('/')));
+    return;
+  }
+  el.dataset.url = url;
+  el.dataset.tab = 'rooms';
+  el.dataset.drawn = '';
+  let maps = cache.get('maps');
+  if (!maps) cache.set('maps', (maps = await api('maps')));
+  const note = meta.rooms_from.kind === 'set'
+    ? 'Rooms from the MudPlay set. Mods’ rooms are hidden.'
+    : 'Rooms from the database.';
+  el.innerHTML = `<div class="filters">
+      <select data-f="map" aria-label="Map"><option value="">Pick a map…</option>${maps.map((m) => `<option value="${m.map}"${String(m.map) === map ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
+      ${map ? `<input type="search" data-f="q" placeholder="Room name or number…" value="${esc(q)}">` : ''}
+    </div><p class="note">${note}</p><p class="count" id="count"></p><div id="rows"></div>`;
+  bindFilters(el, 'rooms', r);
+  if (!map) {
+    $('count').textContent = `${maps.length} maps`;
+    $('rows').innerHTML = `<table class="rows"><thead><tr><th class="n">Map</th><th class="n">Rooms</th><th>Most common room name</th></tr></thead><tbody>${maps.map((m) => `<tr data-m="${m.map}"><td class="n">${m.map}</td><td class="n">${num(m.rooms)}</td><td>${esc(m.common || '')}</td></tr>`).join('')}</tbody></table>`;
+    $('rows').querySelectorAll('tr[data-m]').forEach((tr) => tr.addEventListener('click', () => go('rooms', [tr.dataset.m])));
+    el.dataset.drawn = '1';
+    return;
+  }
+  let rows = cache.get(url);
+  if (!rows) {
+    try { rows = await api(url); } catch (e) { $('rows').innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    cache.set(url, rows);
+  }
+  rows = rows.map((x) => ({ ...x, flags: [x.lair && 'lair', x.shop && 'shop', x.npc && 'NPC'].filter(Boolean).map((f) => `<span class="chip">${f}</span>`).join('') }));
+  drawRows([['room', 'Room', 'n'], ['name', 'Name'], ['flags', '']], rows, 'rooms', r);
+  el.dataset.drawn = '1';
+}
+
+// ------------------------------------------------------------------ details
+
+async function drawDetail(tab, r) {
+  const el = $('detail');
+  const main = $('main');
+  const want = tab === 'rooms' ? r.parts.length === 2 : r.parts.length === 1;
+  main.classList.toggle('has-detail', want);
+  if (!want) {
+    el.innerHTML = `<p class="empty">${tab === 'rooms' ? 'Pick a map, then a room. Or type map/room, like 1/14, in the jump box.' : 'Pick an entry from the list.'}</p>`;
+    return;
+  }
+  const path = tab === 'rooms' ? `rooms/${r.parts[0]}/${r.parts[1]}` : `${tab}/${r.parts[0]}`;
+  el.dataset.path = path;
+  let v;
+  try {
+    v = await api(path);
+  } catch (e) {
+    el.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    return;
+  }
+  if (el.dataset.path !== path) return;
+  const back = `<a class="back" href="${href(tab, tab === 'rooms' ? [r.parts[0]] : [], r.q)}">← Back to the list</a>`;
+  el.innerHTML = back + DETAILS[tab](v);
+  el.scrollTop = 0;
+}
+
+const DETAILS = {
+  items(v) {
+    const w = v.where;
+    const sub = [v.type, v.worn && `worn on ${v.worn}`, `#${v.id}`].filter(Boolean).join(' · ');
+    const stats = dl([
+      ['Weapon', v.weapon && esc(v.weapon.type)],
+      ['Damage', v.weapon && `${v.weapon.min}–${v.weapon.max}`],
+      ['Speed', v.weapon && num(v.weapon.speed)],
+      ['Armour', v.armour && esc(v.armour.type)],
+      ['AC / DR', (v.ac || v.dr) ? `${v.ac} / ${v.dr}` : null],
+      ['Accuracy', v.accuracy ? num(v.accuracy) : null],
+      ['Strength', (v.weapon || v.armour) && (v.weapon || v.armour).strength ? num((v.weapon || v.armour).strength) : null],
+      ['Weight', num(v.weight)],
+      ['Charges', v.charges >= 0 ? num(v.charges) : null],
+      ['Energy', v.energy ? num(v.energy) : null],
+      ['Cost', `${num(v.cost.amount)} ${esc(v.cost.currency)} <span class="muted">(${esc(v.cost.value)}; a shop pays ${esc(v.cost.shop_pays)} at Charm 50)</span>`],
+      ['Holds', v.cash && esc(v.cash)],
+    ]);
+    const rules = dl([
+      ['Classes', v.classes.length ? links(v.classes) : 'any'],
+      ['Races', v.races.length ? links(v.races) : 'any'],
+      ['Negates', v.negates.length ? links(v.negates) : null],
+      ['', chips(v.flags.map(esc))],
+    ]);
+    const shops = table(['Shop', 'Where', 'Price', 'Stock'], w.shops.map((s) => [link(s.shop), links(s.rooms), esc(s.price), `${s.stock ?? '?'} / ${s.max} ${live}`]));
+    const drops = table(['Monster', 'How', 'Chance'], w.drops.map((d) => [link(d.monster), d.how, d.pct == null ? '' : d.pct + '%']));
+    const where = [
+      shops && `<h2>Sold at</h2>${shops}`,
+      drops && `<h2>Carried by</h2>${drops}`,
+      w.placed.length && `<h2>Placed in</h2>${links(w.placed)}`,
+      w.exits.length && `<h2>Used on exits</h2>${w.exits.map((e) => `${link(e.room)} ${esc(e.dir)}`).join('<br>')}`,
+      w.floor.length && `<h2>Lying in ${live}</h2>${w.floor.map((f) => `${link(f.room)}${f.hidden ? ' (hidden)' : ''}${f.count > 1 ? ' ×' + f.count : ''}`).join('<br>')}`,
+    ].filter(Boolean).join('');
+    const limited = v.limit > 0 ? dl([
+      ['Copies allowed', num(v.limit)],
+      ['In play', `${num(v.active)} ${live}`],
+      ['Where', w.owners.map((o) => o.kind === 'room' ? link(o.room) : o.kind === 'character' ? esc(o.name) : o.kind === 'monster' ? (o.monster ? link(o.monster) : 'a monster') + ` <span class="muted">(active #${o.active})</span>` : 'unknown').join('<br>') || null],
+    ]) : '';
+    const desc = [
+      v.description.length && `<pre class="desc">${esc(v.description.join('\n'))}</pre>`,
+      v.hidden.length && `<p class="muted">Hidden (detect power ${v.detect}):</p><pre class="desc">${esc(v.hidden.join('\n'))}</pre>`,
+      text(v.text),
+    ].filter(Boolean).join('');
+    const msgs = [v.weapon && msg(v.weapon.hit, 'Hit'), v.weapon && msg(v.weapon.miss, 'Miss'), msg(v.destroy_message, 'Used up')].filter(Boolean).join('');
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Stats', stats)}
+      ${card('Who can use it', rules)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card('Limited', limited)}
+      ${card('Where to get it', where || '<span class="muted">No shop, monster or room has it.</span>', true)}
+      ${card('Description', desc, true)}
+      ${card('Combat text', msgs, true)}
+    </div>${raw(v.raw)}`;
+  },
+
+  monsters(v) {
+    const sub = [v.type, v.align, v.undead && 'undead', v.role, `${num(v.xp)} XP (${num(v.exp)} × ${num(v.level)})`, `#${v.id}`].filter(Boolean).join(' · ');
+    const combat = dl([
+      ['HP', `${num(v.hp)} <span class="muted">(+${num(v.hp_regen)} a tick)</span>`],
+      ['AC / DR', `${v.ac} / ${v.dr}`],
+      ['Magic res.', num(v.mr)],
+      ['Backstab def.', num(v.bs_defense)],
+      ['Energy', num(v.energy)],
+    ]);
+    const atk = table(['Attack', 'Chance', 'Detail'], v.attacks.map((a) => {
+      if (a.kind === 'spell') return ['Spell', `${a.pct}%`, `${link(a.spell)}, cast ${a.cast_pct}% at level ${a.level}`];
+      if (a.kind === 'rob') return ['Rob', `${a.pct}%`, `accuracy ${a.accuracy}`];
+      return ['Hit', `${a.pct}%`, `${a.min}–${a.max}, accuracy ${a.accuracy}, energy ${a.energy}${a.hit_spell ? ', on hit ' + link(a.hit_spell) : ''}${msg(a.hit, 'Hit')}`];
+    }));
+    const casts = table(['Spell', 'Chance', 'Level'], v.casts.map((c) => [link(c.spell), `${c.pct}%`, c.level]));
+    const loot = dl([
+      ['Weapon', v.weapon && link(v.weapon)],
+      ['Worn', v.worn && link(v.worn)],
+      ['Carries', v.carried.length ? v.carried.map((c) => `${link(c.item)} ${c.pct}%`).join('<br>') : null],
+      ['Cash', esc(v.cash)],
+    ]);
+    const behaviour = dl([
+      ['Follows', `${v.follow_pct}%`],
+      ['Group', `${esc(v.role)}${v.max_follow ? `, takes ${v.max_follow} along` : ''}`],
+      ['Generation index', num(v.genindex)],
+      ['Most alive', v.max_alive ? num(v.max_alive) : 'no limit'],
+      ['Regenerates', `${num(v.regen_hours)} h`],
+      ['Charm', `level ${v.charm_level}, resists ${v.charm_res}`],
+      ['When made', v.create_spell && link(v.create_spell)],
+      ['When killed', v.death_spell && link(v.death_spell)],
+    ]);
+    const where = dl([
+      ['Lairs', v.lairs.length ? links(v.lairs) : null],
+      ['NPC of', v.npc_of.length ? links(v.npc_of) : null],
+      ['Alive now', v.alive == null ? null : `${num(v.alive)} ${live}`],
+      ['Last killed', v.killed_at ? new Date(v.killed_at * 1000).toLocaleString() + ' ' + live : null],
+      ['Where now', v.active.length ? v.active.map((a) => `${link(a.room)} <span class="muted">${a.hp}/${a.maxhp} HP</span>`).join('<br>') + ' ' + live : null],
+    ]);
+    const talk = [v.description.length && `<pre class="desc">${esc(v.description.join('\n'))}</pre>`, v.talk && `<p class="muted">Talk</p>${text(v.talk)}`, v.random && `<p class="muted">Random</p>${text(v.random)}`, msg(v.arrive, 'Arrives'), msg(v.death, 'Dies')].filter(Boolean).join('');
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Combat', combat)}
+      ${card('Loot', loot)}
+      ${card('Attacks', atk, true)}
+      ${card('Casts', casts)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card('Behaviour', behaviour)}
+      ${card('Where', where || '<span class="muted">No lair makes it and it’s no room’s NPC.</span>')}
+      ${card('Description and text', talk, true)}
+    </div>${raw(v.raw)}`;
+  },
+
+  rooms(v) {
+    const exits = table(['Exit', 'To', 'How'], v.exits.map((e) => [esc(e.dir), e.to ? link(e.to) : '<span class="muted">(action)</span>', esc(e.kind) + (e.refs.length ? ' → ' + links(e.refs) : '')]));
+    const g = v.lair && v.lair.group;
+    const lair = v.lair ? dl([
+      ['Most at once', num(v.lair.max)],
+      ['Monsters', links(v.lair.monsters)],
+      ['Group', esc(v.lair.code)],
+      ['Avg exp', g && num(g.AvgExp)],
+      ['Avg damage', g && `${num(g.AvgDmg)} <span class="muted">(${num(g.AvgDmgPhys)} physical, ${num(g.AvgDmgSpell)} spell)</span>`],
+      ['Avg HP / AC / DR / MR', g && `${num(g.AvgHP)} / ${num(g.AvgAC)} / ${num(g.AvgDR)} / ${num(g.AvgMR)}`],
+      ['Lairs in group', g && num(g.TotalLairs)],
+      ['Avg walk', g && num(g.AvgWalk)],
+    ]) : '';
+    const d = v.db || {};
+    const specials = dl([
+      ['Type', esc(d.type)],
+      ['NPC', v.npc && link(v.npc)],
+      ['Shop', v.shop && link(v.shop)],
+      ['Room spell', v.spell && link(v.spell)],
+      ['Pick-lock trap', d.pick_trap && link(d.pick_trap)],
+      ['Light', v.light ? num(v.light) : null],
+      ['Regen delay', v.delay ? `${v.delay} min` : null],
+      ['Gang house', d.gang_house ? num(d.gang_house) : null],
+      ['Death room', d.death_room ? num(d.death_room) : null],
+      ['Command', v.command && text(v.command)],
+    ]);
+    const l = v.live;
+    const here = dl([
+      ['Monsters', l.monsters.length ? l.monsters.map((m) => `${link(m.monster)} <span class="muted">${m.hp}/${m.maxhp} HP</span>`).join('<br>') : null],
+      ['On the floor', l.floor.filter((f) => !f.hidden).map((f) => link(f.item) + (f.count > 1 ? ' ×' + f.count : '')).join(', ') || null],
+      ['Hidden', l.floor.filter((f) => f.hidden).map((f) => link(f.item) + (f.count > 1 ? ' ×' + f.count : '')).join(', ') || null],
+      ['Coins', l.coins && l.coins !== '0c' ? esc(l.coins) : null],
+      ['Hidden coins', l.hidden_coins && l.hidden_coins !== '0c' ? esc(l.hidden_coins) : null],
+    ]);
+    return `<h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p><div class="cards">
+      ${card('Description', v.description.length ? `<pre class="desc">${esc(v.description.join('\n'))}</pre>` : '<span class="muted">No description.</span>', true)}
+      ${card('Exits', exits || '<span class="muted">No exits.</span>', true)}
+      ${card('Lair', lair)}
+      ${card('Here', specials)}
+      ${card('Placed items', v.placed.length ? links(v.placed) : '')}
+      ${card('Now', here ? here.replace('<dl>', `<dl><dt></dt><dd>${live}</dd>`) : '')}
+      ${card('Leads here', v.linked_from.length ? v.linked_from.map((x) => `${link(x.room)} ${esc(x.dir)}`).join('<br>') : '')}
+    </div>${raw(v.raw)}`;
+  },
+};
+
+// ------------------------------------------------------------------ jump box
+
+function jumpBox() {
+  const input = $('jump'), out = $('jump-results');
+  let t, results = [], on = 0;
+  const close = () => { out.hidden = true; };
+  const open = (i) => {
+    const x = results[i];
+    if (!x) return;
+    const v = x.link;
+    if (v.t === 'room') go('rooms', [v.map, v.room]);
+    else go(PAGES[v.t], [v.id]);
+    input.value = '';
+    close();
+    input.blur();
+  };
+  const draw = () => {
+    out.innerHTML = results.map((x, i) => `<li class="${i === on ? 'on' : ''}" data-i="${i}"><span>${esc(x.link.name)}</span><span class="kind">${esc(x.kind)} · ${esc(x.hint)}</span></li>`).join('');
+    out.hidden = !results.length;
+    out.querySelectorAll('li').forEach((li) => li.addEventListener('mousedown', (e) => { e.preventDefault(); open(+li.dataset.i); }));
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      const q = input.value.trim();
+      results = q ? await api('search?q=' + encodeURIComponent(q)).catch(() => []) : [];
+      on = 0;
+      draw();
+    }, 150);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { on = Math.min(on + 1, results.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { on = Math.max(on - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter') { open(on); e.preventDefault(); }
+    else if (e.key === 'Escape') { close(); input.blur(); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 100));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      input.focus();
+    }
+  });
+}
+
+// ------------------------------------------------------------------ start
+
+function render() {
+  const r = route();
+  const tab = TABS.some((t) => t.key === r.tab) ? r.tab : 'items';
+  drawTabs(tab);
+  drawList(tab, r);
+  drawDetail(tab, r);
+}
+
+(async () => {
+  jumpBox();
+  $('reload').addEventListener('click', reload);
+  try {
+    meta = await api('meta');
+  } catch (e) {
+    $('detail').innerHTML = `<p class="error">Can't reach smt serve: ${esc(e.message)}</p>`;
+    return;
+  }
+  drawMeta();
+  if (!location.hash) history.replaceState(null, '', '#/items');
+  window.addEventListener('hashchange', render);
+  render();
+})();

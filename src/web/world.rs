@@ -1,0 +1,503 @@
+//! The world snapshot the web page is served from: the content tables in memory, one room
+//! model (from a MudPlay set, or else the database), and the cross-reference index: which
+//! shops sell an item, which monsters drop it, which lairs make a monster, which rooms lead
+//! to a room.
+//!
+//! A snapshot is built whole and never changed; a reload builds a new one and swaps it in.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use silvermere_types::names::EXIT_TYPES;
+
+use super::mudset::{DIRECTIONS, Exit, Lair, Ref, Set};
+use super::raw::Table;
+use crate::Result;
+use crate::db::Db;
+use crate::lookup::named;
+
+/// A room's place: (map, room).
+pub type Key = (i64, i64);
+
+/// The room type of a Lair.
+const ROOM_LAIR: i64 = 3;
+
+/// A room, from the set or the database.
+#[derive(Debug, Clone)]
+pub struct Room {
+    pub map: i64,
+    pub room: i64,
+    pub name: String,
+    pub light: i64,
+    pub shop: i64,
+    pub npc: i64,
+    pub cmd: i64,
+    pub spell: i64,
+    pub delay: i64,
+    pub placed: Vec<i64>,
+    pub lair: Option<Lair>,
+    pub exits: Vec<Exit>,
+    /// Its row in the database's `rooms`, if it has one.
+    pub db: Option<usize>,
+}
+
+/// Where a monster carries an item.
+#[derive(Debug, Clone, Copy)]
+pub enum Carry {
+    /// In an item slot, with this percent chance.
+    Slot(i64),
+    /// Its weapon.
+    Weapon,
+    /// Its worn item.
+    Worn,
+}
+
+/// The cross-reference index.
+#[derive(Debug, Default)]
+pub struct Xref {
+    /// item → its `shop_items` rows
+    pub item_shops: HashMap<i64, Vec<usize>>,
+    /// item → (monster, how)
+    pub item_drops: HashMap<i64, Vec<(i64, Carry)>>,
+    /// item → rooms it's placed in
+    pub item_placed: HashMap<i64, Vec<Key>>,
+    /// item → its `room_floor_items` rows (live)
+    pub item_floor: HashMap<i64, Vec<usize>>,
+    /// item → exits that name it (keys, tickets, items used on an exit)
+    pub item_exits: HashMap<i64, Vec<(Key, &'static str)>>,
+    /// spell → exits that name it
+    pub spell_exits: HashMap<i64, Vec<(Key, &'static str)>>,
+    /// monster → lairs that make it
+    pub monster_lairs: HashMap<i64, Vec<Key>>,
+    /// monster → rooms it's the NPC of
+    pub monster_npc: HashMap<i64, Vec<Key>>,
+    /// shop → rooms it's in
+    pub shop_rooms: HashMap<i64, Vec<Key>>,
+    /// room → (room with an exit to it, the exit's direction)
+    pub linked_from: HashMap<Key, Vec<(Key, &'static str)>>,
+    /// room → its `active_monsters` rows (live)
+    pub active_in: HashMap<Key, Vec<usize>>,
+    /// monster → its `active_monsters` rows (live)
+    pub active_of: HashMap<i64, Vec<usize>>,
+}
+
+/// The snapshot.
+#[derive(Debug, Default)]
+pub struct World {
+    /// When it was read, Unix seconds.
+    pub loaded_at: u64,
+    /// Which database, without credentials.
+    pub source: String,
+    /// The MudPlay set the rooms came from, if any (its folder and `Info.json`).
+    pub set: Option<(String, serde_json::Value)>,
+    /// Why no set was used, when one was asked for and couldn't be read.
+    pub set_error: Option<String>,
+    /// `Lairs.json` records by group.
+    pub lair_groups: HashMap<String, serde_json::Value>,
+
+    pub items: Table,
+    pub item_abilities: Table,
+    pub item_classes: Table,
+    pub item_races: Table,
+    pub item_negates: Table,
+    pub item_ownership: Table,
+    pub monsters: Table,
+    pub monster_abilities: Table,
+    pub monster_attacks: Table,
+    pub monster_items: Table,
+    pub monster_spells: Table,
+    pub monster_state: Table,
+    pub spells: Table,
+    pub classes: Table,
+    pub races: Table,
+    pub shops: Table,
+    pub shop_items: Table,
+    pub shop_stock: Table,
+    pub db_rooms: Table,
+    pub room_exits: Table,
+    pub room_placed: Table,
+    pub room_state: Table,
+    pub room_floor: Table,
+    pub active_monsters: Table,
+    pub messages: Table,
+    pub characters: Table,
+
+    pub item_ix: HashMap<i64, usize>,
+    pub monster_ix: HashMap<i64, usize>,
+    pub spell_ix: HashMap<i64, usize>,
+    pub class_ix: HashMap<i64, usize>,
+    pub race_ix: HashMap<i64, usize>,
+    pub shop_ix: HashMap<i64, usize>,
+    pub message_ix: HashMap<i64, usize>,
+    pub monster_state_ix: HashMap<i64, usize>,
+    pub room_state_ix: HashMap<i64, usize>,
+    /// `rooms.id` → its place
+    pub room_id: HashMap<i64, Key>,
+    /// The text blocks, their parts joined.
+    pub texts: HashMap<i64, String>,
+
+    pub item_abilities_of: HashMap<i64, Vec<usize>>,
+    pub item_classes_of: HashMap<i64, Vec<usize>>,
+    pub item_races_of: HashMap<i64, Vec<usize>>,
+    pub item_negates_of: HashMap<i64, Vec<usize>>,
+    pub item_owners_of: HashMap<i64, Vec<usize>>,
+    pub monster_abilities_of: HashMap<i64, Vec<usize>>,
+    pub monster_attacks_of: HashMap<i64, Vec<usize>>,
+    pub monster_items_of: HashMap<i64, Vec<usize>>,
+    pub monster_spells_of: HashMap<i64, Vec<usize>>,
+    pub shop_items_of: HashMap<i64, Vec<usize>>,
+    /// (shop, slot) → stock
+    pub stock: HashMap<(i64, i64), i64>,
+    /// `rooms.id` → its `room_floor_items` rows
+    pub floor_of: HashMap<i64, Vec<usize>>,
+
+    /// The rooms shown, by map then room.
+    pub rooms: Vec<Room>,
+    pub room_ix: HashMap<Key, usize>,
+    /// map → its rooms' indexes into `rooms`, in room order
+    pub maps: BTreeMap<i64, Vec<usize>>,
+
+    pub xref: Xref,
+}
+
+impl World {
+    /// Reads the world from `db`, with the rooms from the set in `set` if given.
+    pub async fn load(db: &Db, source: String, set: Option<&Path>) -> Result<Self> {
+        let t = |name: &'static str, order: &'static str| Table::load(db, name, order);
+        let mut w = World {
+            loaded_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            source,
+            items: t("items", "number").await?,
+            item_abilities: t("item_abilities", "item, slot").await?,
+            item_classes: t("item_classes", "item, slot").await?,
+            item_races: t("item_races", "item, slot").await?,
+            item_negates: t("item_negates", "item, slot").await?,
+            item_ownership: t("item_ownership", "id").await?,
+            monsters: t("monsters", "number").await?,
+            monster_abilities: t("monster_abilities", "monster, slot").await?,
+            monster_attacks: t("monster_attacks", "monster, slot").await?,
+            monster_items: t("monster_items", "monster, slot").await?,
+            monster_spells: t("monster_spells", "monster, slot").await?,
+            monster_state: t("monster_state", "monster_id").await?,
+            spells: t("spells", "number").await?,
+            classes: t("classes", "number").await?,
+            races: t("races", "number").await?,
+            shops: t("shops", "number").await?,
+            shop_items: t("shop_items", "shop, slot").await?,
+            shop_stock: t("shop_stock", "shop_id, slot").await?,
+            db_rooms: t("rooms", "map, room").await?,
+            room_exits: t("room_exits", "room_id, slot").await?,
+            room_placed: t("room_placed_items", "room_id, slot").await?,
+            room_state: t("room_state", "room_id").await?,
+            room_floor: t("room_floor_items", "room_id, hidden, slot").await?,
+            active_monsters: t("active_monsters", "number").await?,
+            messages: t("messages", "number").await?,
+            characters: t("characters", "id").await?,
+            ..World::default()
+        };
+        let blocks = t("text_blocks", "number, part").await?;
+        for r in blocks.iter() {
+            w.texts
+                .entry(r.i("number"))
+                .or_default()
+                .push_str(r.s("text"));
+        }
+        w.index();
+        let set = match set {
+            Some(dir) => match Set::load(dir) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    w.set_error = Some(e.to_string());
+                    None
+                }
+            },
+            None => None,
+        };
+        match set {
+            Some(s) => w.rooms_from_set(s),
+            None => w.rooms_from_db(),
+        }
+        w.cross_reference();
+        Ok(w)
+    }
+
+    fn index(&mut self) {
+        self.item_ix = self.items.by("number");
+        self.monster_ix = self.monsters.by("number");
+        self.spell_ix = self.spells.by("number");
+        self.class_ix = self.classes.by("number");
+        self.race_ix = self.races.by("number");
+        self.shop_ix = self.shops.by("number");
+        self.message_ix = self.messages.by("number");
+        self.monster_state_ix = self.monster_state.by("monster_id");
+        self.room_state_ix = self.room_state.by("room_id");
+        self.room_id = self
+            .db_rooms
+            .iter()
+            .map(|r| (r.i("id"), (r.i("map"), r.i("room"))))
+            .collect();
+        self.item_abilities_of = self.item_abilities.group("item");
+        self.item_classes_of = self.item_classes.group("item");
+        self.item_races_of = self.item_races.group("item");
+        self.item_negates_of = self.item_negates.group("item");
+        self.item_owners_of = self.item_ownership.group("itemnum");
+        self.monster_abilities_of = self.monster_abilities.group("monster");
+        self.monster_attacks_of = self.monster_attacks.group("monster");
+        self.monster_items_of = self.monster_items.group("monster");
+        self.monster_spells_of = self.monster_spells.group("monster");
+        self.shop_items_of = self.shop_items.group("shop");
+        self.floor_of = self.room_floor.group("room_id");
+        self.stock = self
+            .shop_stock
+            .iter()
+            .map(|r| ((r.i("shop_id"), r.i("slot")), r.i("qty")))
+            .collect();
+    }
+
+    /// The database's row of each place.
+    fn db_room_ix(&self) -> HashMap<Key, usize> {
+        (0..self.db_rooms.len())
+            .map(|i| {
+                let r = self.db_rooms.row(i);
+                ((r.i("map"), r.i("room")), i)
+            })
+            .collect()
+    }
+
+    /// The rooms from a MudPlay set, without the mods' rooms: a room the database doesn't
+    /// have is a mod's, and so is an exit to one.
+    fn rooms_from_set(&mut self, set: Set) {
+        let db = self.db_room_ix();
+        for mut r in set.rooms {
+            let key = (r.map, r.room);
+            let Some(&row) = db.get(&key) else { continue };
+            r.exits
+                .retain(|e| e.target.is_none_or(|t| db.contains_key(&t)));
+            self.rooms.push(Room {
+                map: r.map,
+                room: r.room,
+                name: r.name,
+                light: r.light,
+                shop: r.shop,
+                npc: r.npc,
+                cmd: r.cmd,
+                spell: r.spell,
+                delay: r.delay,
+                placed: r.placed,
+                lair: r.lair,
+                exits: r.exits,
+                db: Some(row),
+            });
+        }
+        self.rooms.sort_by_key(|r| (r.map, r.room));
+        self.lair_groups = set.lairs;
+        self.set = Some((set.path, set.info));
+        self.index_rooms();
+    }
+
+    /// The rooms from the database, for when there's no set.
+    fn rooms_from_db(&mut self) {
+        let exits = self.room_exits.group("room_id");
+        let placed = self.room_placed.group("room_id");
+        let mut rooms = Vec::with_capacity(self.db_rooms.len());
+        for (i, r) in self.db_rooms.iter().enumerate() {
+            let (map, id) = (r.i("map"), r.i("id"));
+            let exits = exits
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .filter_map(|&x| {
+                    let e = self.room_exits.row(x);
+                    let dir = DIRECTIONS.get(usize::try_from(e.i("slot")).ok()?)?.1;
+                    let kind_code = e.i("exit_type");
+                    let par1 = e.i("par1");
+                    let mut kind = named(EXIT_TYPES, kind_code);
+                    let params: Vec<String> = ["par1", "par2", "par3", "par4"]
+                        .iter()
+                        .map(|p| e.i(p))
+                        .filter(|&v| v != 0)
+                        .map(|v| v.to_string())
+                        .collect();
+                    if kind_code != 0 && !params.is_empty() {
+                        kind = format!("{kind} ({})", params.join(", "));
+                    }
+                    // Key, Item, Ticket: the first parameter is the item
+                    let refs = if matches!(kind_code, 2 | 3 | 17) && par1 != 0 {
+                        vec![Ref::Item(par1)]
+                    } else {
+                        Vec::new()
+                    };
+                    Some(Exit {
+                        dir,
+                        target: Some((map, e.i("target"))),
+                        kind,
+                        refs,
+                    })
+                })
+                .collect();
+            let lair = (r.i("room_type") == ROOM_LAIR).then(|| {
+                let code = format!(
+                    "{}-{}-{}",
+                    r.i("mongroup"),
+                    r.i("minlevel"),
+                    r.i("maxlevel")
+                );
+                Lair {
+                    max: r.i("maxmonsters"),
+                    monsters: self.lair_monsters(
+                        r.i("genmonster"),
+                        r.i("mongroup"),
+                        r.i("minlevel"),
+                        r.i("maxlevel"),
+                    ),
+                    group: code.clone(),
+                    code,
+                }
+            });
+            rooms.push(Room {
+                map,
+                room: r.i("room"),
+                name: r.s("name").to_string(),
+                light: r.i("light"),
+                shop: r.i("shopnum"),
+                npc: r.i("specmon"),
+                cmd: r.i("cmdtext"),
+                spell: r.i("roomspell"),
+                delay: r.i("regendelay"),
+                placed: placed
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .map(|&p| self.room_placed.row(p).i("item"))
+                    .filter(|&n| n != 0)
+                    .collect(),
+                lair,
+                exits,
+                db: Some(i),
+            });
+        }
+        self.rooms = rooms;
+        self.index_rooms();
+    }
+
+    /// The monsters a lair makes, by the rule of `smt monster location`: its own generation
+    /// monster if it names one; otherwise those of its group (any, for -1) whose generation
+    /// index is inside its level range, and none when the upper limit is 0.
+    fn lair_monsters(&self, genmon: i64, group: i64, min: i64, max: i64) -> Vec<i64> {
+        if genmon != 0 {
+            return vec![genmon];
+        }
+        if max == 0 {
+            return Vec::new();
+        }
+        self.monsters
+            .iter()
+            .filter(|m| {
+                (group == -1 || m.i("montype") == group)
+                    && min <= m.i("genindex")
+                    && m.i("genindex") <= max
+            })
+            .map(|m| m.i("number"))
+            .collect()
+    }
+
+    fn index_rooms(&mut self) {
+        self.room_ix = self
+            .rooms
+            .iter()
+            .enumerate()
+            .map(|(i, r)| ((r.map, r.room), i))
+            .collect();
+        self.maps = BTreeMap::new();
+        for (i, r) in self.rooms.iter().enumerate() {
+            self.maps.entry(r.map).or_default().push(i);
+        }
+    }
+
+    fn cross_reference(&mut self) {
+        let mut x = Xref::default();
+        for (i, r) in self.shop_items.iter().enumerate() {
+            if r.i("item") != 0 {
+                x.item_shops.entry(r.i("item")).or_default().push(i);
+            }
+        }
+        for r in self.monster_items.iter() {
+            if r.i("item") != 0 {
+                x.item_drops
+                    .entry(r.i("item"))
+                    .or_default()
+                    .push((r.i("monster"), Carry::Slot(r.i("pct"))));
+            }
+        }
+        for m in self.monsters.iter() {
+            for (col, how) in [("weapon", Carry::Weapon), ("wornitem", Carry::Worn)] {
+                if m.i(col) != 0 {
+                    x.item_drops
+                        .entry(m.i(col))
+                        .or_default()
+                        .push((m.i("number"), how));
+                }
+            }
+        }
+        for (i, r) in self.room_floor.iter().enumerate() {
+            if r.i("item") != 0 && self.room_id.contains_key(&r.i("room_id")) {
+                x.item_floor.entry(r.i("item")).or_default().push(i);
+            }
+        }
+        for room in &self.rooms {
+            let key = (room.map, room.room);
+            for &n in &room.placed {
+                x.item_placed.entry(n).or_default().push(key);
+            }
+            if room.shop != 0 {
+                x.shop_rooms.entry(room.shop).or_default().push(key);
+            }
+            if room.npc != 0 {
+                x.monster_npc.entry(room.npc).or_default().push(key);
+            }
+            if let Some(l) = &room.lair {
+                for &m in &l.monsters {
+                    x.monster_lairs.entry(m).or_default().push(key);
+                }
+            }
+            for e in &room.exits {
+                if let Some(t) = e.target {
+                    x.linked_from.entry(t).or_default().push((key, e.dir));
+                }
+                for r in &e.refs {
+                    match *r {
+                        Ref::Item(n) => x.item_exits.entry(n).or_default().push((key, e.dir)),
+                        Ref::Spell(n) => x.spell_exits.entry(n).or_default().push((key, e.dir)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (i, a) in self.active_monsters.iter().enumerate() {
+            x.active_in
+                .entry((a.i("map"), a.i("room")))
+                .or_default()
+                .push(i);
+            x.active_of.entry(a.i("knownnum")).or_default().push(i);
+        }
+        self.xref = x;
+    }
+
+    /// The text of message `n`'s three parts, or `None`.
+    pub fn message(&self, n: i64) -> Option<[&str; 3]> {
+        let r = self.messages.row(*self.message_ix.get(&n)?);
+        Some([r.s("text0"), r.s("text1"), r.s("text2")])
+    }
+
+    /// The text block `n`.
+    pub fn text(&self, n: i64) -> Option<&str> {
+        self.texts.get(&n).map(String::as_str)
+    }
+
+    /// The name of a record of `table` (by its index), or `None`.
+    pub fn name_in(&self, table: &Table, ix: &HashMap<i64, usize>, n: i64) -> Option<String> {
+        ix.get(&n).map(|&i| table.row(i).s("name").to_string())
+    }
+}

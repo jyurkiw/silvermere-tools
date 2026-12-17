@@ -37,6 +37,15 @@ password = "secret"
 
 With only one of `[sqlite]` and `[postgres]`, `database` can be left out.
 
+`smt serve` reads an optional `[web]` table:
+
+```toml
+[web]
+listen = "127.0.0.1:8470"      # the default; "0.0.0.0:8470" opens it to other machines
+mudplay_set = 'C:\Users\me\AppData\Local\MudPlay\game data\silvermere'
+reload = 300                   # read the world again every 5 minutes
+```
+
 | Option | |
 |---|---|
 | `--sl` | Use the `[sqlite]` database, whatever `database` says. |
@@ -74,6 +83,8 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt map <map> search <pattern>` | The map's rooms whose name matches: room number, name, the room's own monster (its NPC) and whether it's a lair. |
 
 | `smt mudplay-set --base <set> --out <set> --scripts <dir>` | Build a [MudPlay](#mudplay-sets) game-data set of the world with the script packs' monsters and rooms in it. `--verify` also checks the mapping against the base set. |
+
+| `smt serve` | Serve the world as a web page. See [The web page](#the-web-page). |
 
 Grant and remove change the character the way the game's own giving and taking do:
 
@@ -116,6 +127,26 @@ smt mudplay-set --scripts /srv/silvermere/scripts \
 A monster or room a pack adds gets a row of its own. One a pack changes (a stock room given a new exit) keeps its base row, with only the columns the change touches rewritten. Monsters and rooms are the tables done so far: a pack's items, spells, classes and shops aren't in the set yet.
 
 `--verify` writes every stock monster and room as smt would and counts the columns that differ from the base set, with an example of each: a check that smt writes the columns as NMR does. Some differences are expected. NMR works out an attack's true chance from its energy, keeps stale percentages in empty drop slots, and writes a lever's action in place of the exit it opens. smt only rewrites those columns for records a pack changes.
+
+### The web page
+
+`smt serve` serves the world as a web page at http://127.0.0.1:8470/: a tab for each kind of thing, a list beside the entry picked from it, and every item, monster and room an entry names is a link. Read-only. Items show where to get them (shops and prices, monsters that carry them, rooms they're placed or lying in, exits they open); monsters show their attacks with the attack's message text, what they carry, the lairs that make them and how many are alive; rooms show their exits in words, what's in them now and the rooms that lead to them. Every page ends with the record as stored.
+
+```sh
+smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
+```
+
+| Option | |
+|---|---|
+| `--listen <addr:port>` | Where to listen, over `[web] listen`. The default, `127.0.0.1:8470`, is this machine only. On any other address anyone who can reach it can read the whole world, characters included: there's no sign-in. |
+| `--mudplay-set <dir>` | The Rooms tab's MudPlay set, over `[web] mudplay_set`. |
+| `--reload <secs>` | Read the world again this often, over `[web] reload`. |
+
+The world is read once when it starts, and again on the page's **Reload** button: what the server changed since shows up then. Fields that play changes (stock, copies in play, monsters alive, what's on the floor) are marked *live*, as of the last read.
+
+The Rooms tab reads the rooms from a MudPlay set built with `smt mudplay-set`, which has the world as the server runs it and already puts exits and lairs into words. The mods' rooms are hidden for now: a room the database doesn't have is a mod's, and so is an exit to one. Room descriptions and what's in a room now still come from the database. With no set, or one that can't be read, the rooms come from the database.
+
+Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development
 
