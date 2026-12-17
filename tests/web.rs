@@ -287,6 +287,73 @@ async fn rooms_from_a_set_hide_the_mods() {
 }
 
 #[tokio::test]
+async fn shops_list_by_zone_with_what_they_sell_and_buy() {
+    let w = armoury().await;
+    // the sword shop also buys daggers, with no room on the shelf for them; a gang shop
+    w.insert(
+        "items",
+        &[
+            ("number", V::I(70)),
+            ("name", V::T("dagger")),
+            ("item_type", V::I(1)),
+            ("cost", V::I(10)),
+            ("currency", V::I(0)),
+        ],
+    )
+    .await;
+    w.insert(
+        "shop_items",
+        &[
+            ("shop", V::I(5)),
+            ("slot", V::I(1)),
+            ("item", V::I(70)),
+            ("maxqty", V::I(0)),
+        ],
+    )
+    .await;
+    w.insert(
+        "shops",
+        &[
+            ("number", V::I(9)),
+            ("name", V::T("Gang Stall")),
+            ("shop_type", V::I(11)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+    let list = c.get("/api/shops").await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 1, "gang shops aren't listed");
+    assert_eq!(list[0]["name"], "Sword Shop");
+    assert_eq!(list[0]["maps"], "1");
+    assert_eq!(
+        (list[0]["sells"].clone(), list[0]["buys"].clone()),
+        (json!(1), json!(2))
+    );
+    assert_eq!(c.get("/api/shops?map=1").await.as_array().unwrap().len(), 1);
+    assert!(
+        c.get("/api/shops?map=2")
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let shop = c.get("/api/shops/5").await;
+    assert_eq!(shop["rooms"][0]["name"], "Helfgrim's Blades");
+    assert_eq!(shop["sells"].as_array().unwrap().len(), 1);
+    assert_eq!(shop["sells"][0]["item"]["name"], "longsword");
+    assert_eq!(shop["sells"][0]["stock"], 29);
+    assert_eq!(shop["sells"][0]["restock"], "never restocks");
+    let buys = shop["buys"].as_array().unwrap();
+    assert_eq!(buys.len(), 2);
+    assert_eq!(buys[1]["item"]["name"], "dagger");
+    assert_eq!(buys[1]["only_buys"], true);
+    assert_eq!(c.get("/api/shops/9").await["gang"], true);
+    assert_eq!(c.status("/api/shops/404").await, StatusCode::NOT_FOUND);
+    assert_eq!(c.get("/api/meta").await["counts"]["shops"], 1);
+}
+
+#[tokio::test]
 async fn a_room_shows_what_guards_its_exits_and_what_it_makes() {
     let w = armoury().await;
     // a guard post: random mercenaries; east a door, south a trap, west a hidden way, up the

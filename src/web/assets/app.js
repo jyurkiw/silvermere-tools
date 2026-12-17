@@ -13,11 +13,12 @@ const TABS = [
   { key: 'classes', label: 'Classes', count: 'classes' },
   { key: 'races', label: 'Races', count: 'races' },
   { key: 'spells', label: 'Spells', count: 'spells' },
+  { key: 'shops', label: 'Shops', count: 'shops' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Shops', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -220,6 +221,18 @@ LISTS.spells = {
   key: (r) => [r.id],
 };
 
+// Shops by zone: the map their rooms are on. Gang shops aren't listed.
+LISTS.shops = {
+  url: (q) => 'shops?' + new URLSearchParams([...q].filter(([k]) => ['map', 'type', 'q'].includes(k))),
+  filters: (q) => `
+    <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
+    <select data-f="map" aria-label="Zone"><option value="">Any zone</option>${(cache.get('maps') || []).map((m) => `<option value="${m.map}"${String(m.map) === q.get('map') ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')}</option>`).join('')}</select>
+    <select data-f="type" aria-label="Type">${options(meta.enums.shop_types.map((t, i) => (i === 11 ? '' : t)), q.get('type'), 'Any type')}</select>`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['type', 'Type'], ['maps', 'Map'], ['room', 'Room'], ['sells', 'Sells', 'n'], ['buys', 'Buys', 'n'], ['markup', 'Markup', 'n', 'markup_pct']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, markup_pct: r.markup + '%' })),
+};
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -230,6 +243,8 @@ async function drawList(tab, r) {
   const el = $('list');
   if (tab === 'rooms') return drawRoomList(r);
   const L = LISTS[tab];
+  // the zone filter names the maps
+  if (tab === 'shops' && !cache.get('maps')) cache.set('maps', await api('maps'));
   const url = L.url(r.q);
   const fresh = el.dataset.url !== url || el.dataset.tab !== tab;
   if (fresh) {
@@ -624,6 +639,35 @@ const DETAILS = {
       ${card('Placed items', v.placed.length ? links(v.placed) : '')}
       ${card('Now', here ? here.replace('<dl>', `<dl><dt></dt><dd>${live}</dd>`) : '')}
       ${card('Leads here', v.linked_from.length ? v.linked_from.map((x) => `${link(x.room)} ${esc(x.dir)}`).join('<br>') : '')}
+    </div>${raw(v.raw)}`;
+  },
+
+  shops(v) {
+    const sub = [v.type, `#${v.id}`, v.markup ? `${v.markup}% markup` : 'no markup'].join(' · ');
+    const where = v.rooms.length
+      ? v.rooms.map((r) => `${link(r)} <a class="button" href="${href('map', [r.map, r.room])}" title="Open the map with this room in the middle">Map</a>`).join('<br>')
+      : '<span class="muted">No room has this shop.</span>';
+    const t = v.training;
+    const training = t ? dl([['Levels', `${t.min}–${t.max}`], ['Class', t.class ? link(t.class) : 'any']]) : '';
+    if (v.gang) {
+      return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+        ${card('Where', where, true)}
+        ${card('Goods', '<span class="muted">A gang shop: its shelves hold what the gang stocks. Not shown yet.</span>', true)}
+      </div>${raw(v.raw)}`;
+    }
+    const sells = table(['Item', 'Price', 'Stock', 'Restocks'], v.sells.map((x) => [link(x.item), esc(x.price ?? '?'), `${x.stock ?? '<span class="muted" title="No stock recorded">?</span>'} / ${x.max}`, esc(x.restock)]));
+    const buys = table(['Item', 'Pays', ''], v.buys.map((x) => [link(x.item), esc(x.pays ?? '?'), x.only_buys ? '<span class="chip" title="Its slot has no room on the shelf: the shop buys it and never sells it">buys only</span>' : '']));
+    const onlyBuys = v.buys.filter((x) => x.only_buys).length;
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Where', where, true)}
+      ${v.description.length ? card('Description', `<pre class="desc">${esc(v.description.join('\n'))}</pre>`, true) : ''}
+      ${card('Trains', training)}
+      ${card(`Sells (${v.sells.length})`, sells
+        ? `<p class="muted">Prices at Charm 50, with the markup. Stock ${live}.</p>${sells}`
+        : '<span class="muted">Nothing on its shelves.</span>', true)}
+      ${card(`Buys (${v.buys.length})`, buys
+        ? `<p class="muted">The shop buys only what its slots list, and pays at Charm 50.${onlyBuys ? ` ${onlyBuys} of these it never sells: their slots have no room on the shelf.` : ''}</p>${buys}`
+        : '<span class="muted">Buys nothing.</span>', true)}
     </div>${raw(v.raw)}`;
   },
 };
