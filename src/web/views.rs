@@ -8,18 +8,19 @@ use silvermere_rules::economy::{amount_to_copper, buy_price, sell_price};
 use silvermere_types::enums::Currency;
 use silvermere_types::names::{
     ABILITY_NAMES, ALIGNMENTS, ARMOUR_TYPES, CURRENCY_NAMES, FOLLOW_TYPES, MAGERY_TYPES,
-    MONSTER_TYPES, ROOM_TYPES, WEAPON_CLASSES, WEAPON_TYPES, WORN_LOCATIONS,
+    MONSTER_TYPES, RESIST_TYPES, ROOM_TYPES, SPELL_TARGETS, SPELL_TYPES, STAT_NAMES,
+    WEAPON_CLASSES, WEAPON_TYPES, WORN_LOCATIONS,
 };
 
 use super::mudset::Ref;
 use super::raw::R;
-use super::world::{Carry, Key, Room, World};
+use super::world::{Carry, Key, Owner, Room, Thing, World};
 use crate::items::{CATEGORIES, CHARM};
 use crate::lookup::named;
 use crate::wealth::{Purse, summary};
 
 /// Abilities whose value is a spell number.
-const SPELL_ABILITIES: &[&str] = &[
+pub(super) const SPELL_ABILITIES: &[&str] = &[
     "Link to Spell",
     "One Time Cast",
     "Remove spell",
@@ -430,6 +431,7 @@ impl World {
         let align = q.get("align").and_then(|t| t.parse::<i64>().ok());
         let undead = q.get("undead").is_some_and(|v| v == "1");
         let lair = q.get("lair").is_some_and(|v| v == "1");
+        let orphan = q.get("orphan").is_some_and(|v| v == "1");
         let rows: Vec<Value> = self
             .monsters
             .iter()
@@ -437,6 +439,7 @@ impl World {
             .filter(|r| align.is_none_or(|a| r.i("alignment") == a))
             .filter(|r| !undead || r.i("undead") != 0)
             .filter(|r| !lair || self.xref.monster_lairs.contains_key(&r.i("number")))
+            .filter(|r| !orphan || !self.xref.monsters_used.contains(&r.i("number")))
             .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
             .map(|r| {
                 json!({
@@ -452,6 +455,46 @@ impl World {
             })
             .collect();
         json!(rows)
+    }
+
+    /// What summons monster `n`: "Summon Creature" abilities and scripts.
+    fn summoners(&self, n: i64) -> Vec<Value> {
+        use super::world::ABILITY_SUMMON;
+        let mut out: Vec<Value> = Vec::new();
+        let tables: [(&super::raw::Table, &str); 3] = [
+            (&self.item_abilities, "item"),
+            (&self.monster_abilities, "monster"),
+            (&self.spell_abilities, "spell"),
+        ];
+        for (table, col) in tables {
+            for a in table
+                .iter()
+                .filter(|a| a.i("ability") == ABILITY_SUMMON && a.i("value") == n)
+            {
+                let link = match col {
+                    "item" => self.item_link(a.i(col)),
+                    "monster" => self.monster_link(a.i(col)),
+                    _ => self.spell_link(a.i(col)),
+                };
+                out.push(json!({"link": link, "how": "Summon Creature"}));
+            }
+        }
+        for (owner, how) in self
+            .xref
+            .scripts
+            .get(&(Thing::Monster, n))
+            .into_iter()
+            .flatten()
+        {
+            let link = match *owner {
+                Owner::Room(key) => self.room_link(key),
+                Owner::Item(i) => self.item_link(i),
+                Owner::Monster(m) => self.monster_link(m),
+                Owner::Spell(s) => self.spell_link(s),
+            };
+            out.push(json!({"link": link, "how": how}));
+        }
+        out
     }
 
     /// `GET /api/monsters/{n}`.
@@ -566,6 +609,8 @@ impl World {
             "death": self.message_json(r.i("deathmsg")),
             "lairs": self.rooms_json(self.xref.monster_lairs.get(&n)),
             "npc_of": self.rooms_json(self.xref.monster_npc.get(&n)),
+            "summoned": self.summoners(n),
+            "orphan": !self.xref.monsters_used.contains(&n),
             "alive": state.map(|s| s.i("curalive")),
             "killed_at": state.map(|s| s.i("killed_at")).filter(|&k| k != 0),
             "active": alive,
@@ -870,6 +915,225 @@ impl World {
         }))
     }
 
+    // ---------------------------------------------------------------------- spells
+
+    /// `GET /api/spells`: the spells players learn (level 1 and up). Level-0 spells, cast
+    /// only by monsters, items and rooms, are left out of the list (`all=1` keeps them);
+    /// every spell has its page all the same.
+    pub fn spell_list(&self, q: &HashMap<String, String>) -> Value {
+        let num = |k: &str| q.get(k).and_then(|t| t.trim().parse::<i64>().ok());
+        let (school, lvmin, lvmax) = (num("school"), num("lvmin"), num("lvmax"));
+        // `school=orphan`: the spells no class learns and nothing uses, at any level
+        let orphans = q.get("school").is_some_and(|v| v == "orphan");
+        let all = orphans || q.get("all").is_some_and(|v| v == "1");
+        self.spells
+            .iter()
+            .filter(|r| all || r.i("level") > 0)
+            .filter(|r| !orphans || !self.xref.spells_used.contains(&r.i("number")))
+            .filter(|r| school.is_none_or(|m| r.i("magery") == m))
+            .filter(|r| lvmin.is_none_or(|m| r.i("level") >= m))
+            .filter(|r| lvmax.is_none_or(|m| r.i("level") <= m))
+            .filter(|r| {
+                let q = q.get("q").map(String::as_str);
+                matches(r.s("name"), q) || matches(r.s("shortnm"), q)
+            })
+            .map(|r| {
+                json!({
+                    "id": r.i("number"),
+                    "name": r.s("name"),
+                    "cmd": r.s("shortnm"),
+                    "school": named(MAGERY_TYPES, r.i("magery")),
+                    "magelvl": r.i("magelvl"),
+                    "level": r.i("level"),
+                    "mana": r.i("mana"),
+                    "type": named(SPELL_TYPES, r.i("spell_type")),
+                    "target": named(SPELL_TARGETS, r.i("target")),
+                })
+            })
+            .collect()
+    }
+
+    /// `GET /api/spells/{n}`.
+    pub fn spell(&self, n: i64) -> Option<Value> {
+        let r = self.spells.row(*self.spell_ix.get(&n)?);
+        let (magery, magelvl, level) = (r.i("magery"), r.i("magelvl"), r.i("level"));
+        let attack = matches!(r.i("spell_type"), 0..=2);
+        // The strength at some caster levels, as silvermere-rules' amount_range has it:
+        // `inc` more for every `lvls` levels (none when `lvls` is 0), the level held to the
+        // cap, a minimum above the maximum brought down to it.
+        let cap = r.i("levelcap");
+        let at = |lvl: i64| {
+            let l = if cap > 0 { lvl.min(cap) } else { lvl };
+            let grow = |inc: &str, lvls: &str| match r.i(lvls) {
+                0 => 0,
+                d => r.i(inc) * l / d,
+            };
+            let max = r.i("maxval") + grow("maxinc", "maxlvls");
+            let min = (r.i("minval") + grow("mininc", "minlvls")).min(max);
+            // the base duration and its growth by level, before the re-roll and bonuses
+            let dur = r.i("duration")
+                + match r.i("durlvls") {
+                    0 => 0,
+                    d => l / d * r.i("durinc"),
+                };
+            json!({"level": lvl, "min": min, "max": max, "duration": dur})
+        };
+        let grows = ["maxlvls", "minlvls", "durlvls"].iter().any(|c| r.i(c) > 0);
+        let mut levels: Vec<i64> = [1, 5, 10, 15, 20, 30, 40, 50, 75, 100]
+            .into_iter()
+            .filter(|&l| l >= level.max(1))
+            .collect();
+        if cap > 0 {
+            levels.retain(|&l| l <= cap);
+            levels.push(cap);
+            levels.dedup();
+        }
+        let strength: Vec<Value> = if grows {
+            levels.into_iter().map(at).collect()
+        } else {
+            vec![at(level.max(1))]
+        };
+        let classes: Vec<Value> = if magery == 0 || level == 0 {
+            Vec::new()
+        } else {
+            self.classes
+                .iter()
+                .filter(|c| c.i("magery") == magery && c.i("magelvl") >= magelvl)
+                .map(|c| self.class_link(c.i("number")))
+                .collect()
+        };
+        let description = [r.s("desc0"), r.s("desc1")]
+            .iter()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some(json!({
+            "id": n,
+            "name": r.s("name"),
+            "cmd": r.s("shortnm"),
+            "description": description,
+            "school": named(MAGERY_TYPES, magery),
+            "magelvl": magelvl,
+            "level": level,
+            "learned": level > 0 && magery != 0,
+            "mana": r.i("mana"),
+            "energy": r.i("energy"),
+            "difficulty": r.i("diff"),
+            "type": named(SPELL_TYPES, r.i("spell_type")),
+            "target": named(SPELL_TARGETS, r.i("target")),
+            "element": attack.then(|| named(RESIST_TYPES, r.i("element"))),
+            "resist": match r.i("resmode") {
+                0 => Value::Null,
+                m => json!({"when": if m == 1 { "only against Anti-Magic" } else { "always" },
+                            "stat": named(STAT_NAMES, r.i("resstat"))}),
+            },
+            "levelcap": cap,
+            "duration": {"base": r.i("duration"), "inc": r.i("durinc"), "lvls": r.i("durlvls"),
+                         "reroll": r.i("durlvl")},
+            "value": {"min": r.i("minval"), "max": r.i("maxval"),
+                      "mininc": r.i("mininc"), "minlvls": r.i("minlvls"),
+                      "maxinc": r.i("maxinc"), "maxlvls": r.i("maxlvls")},
+            "strength": strength,
+            "abilities": self.abilities(&self.spell_abilities, self.spell_abilities_of.get(&n)),
+            "messages": self.message_json(r.i("msgnum")),
+            "orphan": !self.xref.spells_used.contains(&n),
+            "classes": classes,
+            "used": self.spell_users(n),
+            "raw": r.raw(),
+        }))
+    }
+
+    /// Everything that casts, links, negates or traps with spell `n`.
+    fn spell_users(&self, n: i64) -> Value {
+        let mut monsters: Vec<Value> = Vec::new();
+        for m in self.monsters.iter() {
+            let id = m.i("number");
+            let mut how: Vec<String> = Vec::new();
+            for &i in self.monster_spells_of.get(&id).into_iter().flatten() {
+                let c = self.monster_spells.row(i);
+                if c.i("spell") == n {
+                    how.push(format!("casts ({}%, level {})", c.i("pct"), c.i("level")));
+                }
+            }
+            for &i in self.monster_attacks_of.get(&id).into_iter().flatten() {
+                let a = self.monster_attacks.row(i);
+                match a.i("kind") {
+                    2 if a.i("accuracy") == n => how.push(format!(
+                        "spell attack ({}% of attacks, level {})",
+                        a.i("pct"),
+                        a.i("max")
+                    )),
+                    1 if a.i("hitspell") == n => how.push("on a hit".into()),
+                    _ => {}
+                }
+            }
+            if m.i("deathspell") == n {
+                how.push("when it dies".into());
+            }
+            if m.i("createspell") == n {
+                how.push("when it appears".into());
+            }
+            if !how.is_empty() {
+                monsters.push(json!({"monster": self.monster_link(id), "how": how.join(", ")}));
+            }
+        }
+        let by_ability = |table: &super::raw::Table, owner: &str, link: &dyn Fn(i64) -> Value| {
+            table
+                .iter()
+                .filter(|a| a.i("value") == n)
+                .filter_map(|a| {
+                    let name = named(ABILITY_NAMES, a.i("ability"));
+                    SPELL_ABILITIES
+                        .contains(&name.as_str())
+                        .then(|| json!({"link": link(a.i(owner)), "how": name}))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut items = by_ability(&self.item_abilities, "item", &|i| self.item_link(i));
+        items.extend(
+            self.item_negates
+                .iter()
+                .filter(|x| x.i("spell") == n)
+                .map(|x| json!({"link": self.item_link(x.i("item")), "how": "Negates"})),
+        );
+        let spells = by_ability(&self.spell_abilities, "spell", &|s| self.spell_link(s));
+        let mut rooms: Vec<Value> = Vec::new();
+        for room in &self.rooms {
+            let key = (room.map, room.room);
+            if room.spell == n {
+                rooms.push(json!({"room": self.room_link(key), "how": "room spell"}));
+            }
+            if room
+                .db
+                .is_some_and(|d| self.db_rooms.row(d).i("picktrap") == n)
+            {
+                rooms.push(json!({"room": self.room_link(key), "how": "pick-lock trap"}));
+            }
+        }
+        let mut spells = spells;
+        for (owner, how) in self
+            .xref
+            .scripts
+            .get(&(Thing::Spell, n))
+            .into_iter()
+            .flatten()
+        {
+            match *owner {
+                Owner::Room(key) => rooms.push(json!({"room": self.room_link(key), "how": how})),
+                Owner::Item(i) => items.push(json!({"link": self.item_link(i), "how": how})),
+                Owner::Monster(m) => {
+                    monsters.push(json!({"monster": self.monster_link(m), "how": how}))
+                }
+                Owner::Spell(s) => spells.push(json!({"link": self.spell_link(s), "how": how})),
+            }
+        }
+        for &(key, dir) in self.xref.spell_exits.get(&n).into_iter().flatten() {
+            rooms.push(json!({"room": self.room_link(key), "how": format!("exit {dir}")}));
+        }
+        json!({"monsters": monsters, "items": items, "spells": spells, "rooms": rooms})
+    }
+
     // ---------------------------------------------------------------------- search
 
     /// `GET /api/search?q=`: matches across items, monsters and rooms; `m/r` is a room.
@@ -917,6 +1181,7 @@ impl World {
                 Self::class_link as fn(&Self, i64) -> Value,
             ),
             (&self.races, "race", Self::race_link),
+            (&self.spells, "spell", Self::spell_link),
         ] {
             for r in table.iter().filter(|r| matches(r.s("name"), Some(q))) {
                 out.push(json!({"kind": kind, "hint": kind, "link": link(self, r.i("number"))}));
@@ -955,11 +1220,15 @@ impl World {
                 "classes": self.classes.len(),
                 "help": self.help.len(),
                 "races": self.races.len(),
+                "orphan_monsters": self.monsters.len() - self.xref.monsters_used.len(),
+                "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
+                "orphan_spells": self.spells.len() - self.xref.spells_used.len(),
             },
             "enums": {
                 "item_types": CATEGORIES,
                 "worn": WORN_LOCATIONS,
                 "weapon_types": WEAPON_TYPES,
+                "schools": MAGERY_TYPES,
                 "monster_types": MONSTER_TYPES,
                 "alignments": ALIGNMENTS,
             },
