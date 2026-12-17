@@ -14,6 +14,7 @@ pub mod items;
 pub mod lookup;
 pub mod maps;
 pub mod monsters;
+pub mod mudplay;
 pub mod table;
 pub mod wealth;
 
@@ -94,6 +95,15 @@ pub async fn run(cli: Cli) -> Result<String> {
             MonsterAction::Display { who } => monsters::display(&db, who).await,
             MonsterAction::Location { who } => monsters::location(&db, who).await,
         },
+        Command::MudplaySet(a) => {
+            let options = mudplay::Options {
+                base: a.base.clone(),
+                out: a.out.clone(),
+                scripts: a.scripts.clone(),
+                verify: a.verify,
+            };
+            mudplay::build(&db, &options).await
+        }
     };
     finish(&db, out).await
 }

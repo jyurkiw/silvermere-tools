@@ -73,6 +73,8 @@ smt never creates a database: a wrong SQLite path is an error.
 | `smt map <map> list` | The map's room names, and how many rooms have each. |
 | `smt map <map> search <pattern>` | The map's rooms whose name matches: room number, name, the room's own monster (its NPC) and whether it's a lair. |
 
+| `smt mudplay-set --base <set> --out <set> --scripts <dir>` | Build a [MudPlay](#mudplay-sets) game-data set of the world with the script packs' monsters and rooms in it. `--verify` also checks the mapping against the base set. |
+
 Grant and remove change the character the way the game's own giving and taking do:
 
 - A new copy has the item's charges. The weight carried goes up or down with it.
@@ -94,6 +96,26 @@ A monster's lairs are the Lair rooms that make it. That's a lair that names it a
 Wealth is the coins carried, summed up in the top coin the total reaches: `12.34p` is 12 platinum and 34 gold. Silver shows one decimal and copper none, and lower places are cut off, not rounded. Experience to the next level uses the race's and class's experience percentages, as the character sheet does.
 
 `smt help <command>` (or `--help` on any command) shows its options.
+
+### MudPlay sets
+
+MudPlay reads the game from a set: a folder of JSON tables in the columns of Nightmare Redux's MDB export, under `%LOCALAPPDATA%\MudPlay\game data`. The server's script packs add monsters and rooms to the world when it starts, without writing them to the database, so a set imported from the stock MDB doesn't have them: MudPlay can't name a pack's monster (and so never attacks it) or place you on a pack's map.
+
+`smt mudplay-set` builds a set that has them:
+
+```sh
+smt mudplay-set --scripts /srv/silvermere/scripts \
+  --base "%LOCALAPPDATA%\MudPlay\game data\data-v1.11p" \
+  --out "%LOCALAPPDATA%\MudPlay\game data\silvermere"
+```
+
+- `--scripts` is the server's scripts folder, the one with `packs` and `ids.lock`. The packs run there as the server runs them at start, so a pack's monster gets the number the server gives it. smt never writes `ids.lock`: if the packs name a record it has no number for, smt warns you to start the server once and build again.
+- `--base` is a set imported from the stock MDB. Its tables are copied as they are, so the columns NMR works out itself (average damage, lair figures, where a monster is summoned) stay right for the stock world.
+- `--out` is the new set's folder, and its name is the set's name in MudPlay. Pick it from the Game Data menu. Building again into the same folder replaces its tables and keeps MudPlay's own files there (loops, favourites, edits). It can't be the base.
+
+A monster or room a pack adds gets a row of its own. One a pack changes (a stock room given a new exit) keeps its base row, with only the columns the change touches rewritten. Monsters and rooms are the tables done so far: a pack's items, spells, classes and shops aren't in the set yet.
+
+`--verify` writes every stock monster and room as smt would and counts the columns that differ from the base set, with an example of each: a check that smt writes the columns as NMR does. Some differences are expected. NMR works out an attack's true chance from its energy, keeps stale percentages in empty drop slots, and writes a lever's action in place of the exit it opens. smt only rewrites those columns for records a pack changes.
 
 ## Development
 
