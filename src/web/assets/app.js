@@ -8,11 +8,13 @@ const TABS = [
   { key: 'items', label: 'Items', count: 'items' },
   { key: 'monsters', label: 'Monsters', count: 'monsters' },
   { key: 'rooms', label: 'Rooms', count: 'rooms' },
+  { key: 'classes', label: 'Classes', count: 'classes' },
+  { key: 'races', label: 'Races', count: 'races' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Shops', 'Spells', 'Classes', 'Races', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Shops', 'Spells', 'Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -84,7 +86,8 @@ const chips = (xs) => xs.map((x) => `<span class="chip">${x}</span>`).join('');
 
 function abilities(list) {
   if (!list || !list.length) return '';
-  return chips(list.map((a) => `${esc(a.name)} ${a.spell ? link(a.spell) : (a.value > 0 ? '+' : '') + a.value}`));
+  // A value of 0 is a flag (Bash 0: it can bash): the name alone says it.
+  return chips(list.map((a) => `${esc(a.name)}${a.spell ? ' ' + link(a.spell) : a.value ? ' ' + (a.value > 0 ? '+' : '') + a.value : ''}`));
 }
 
 function table(cols, rows) {
@@ -167,6 +170,24 @@ const LISTS = {
   },
 };
 
+const pct = (n) => (n > 0 ? '+' : '') + n + '%';
+
+LISTS.classes = {
+  url: (q) => 'classes?' + new URLSearchParams([...q].filter(([k]) => k === 'q')),
+  filters: (q) => `<input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['magic', 'Magic'], ['weapons', 'Weapons'], ['armour', 'Armour'], ['combat', 'Combat', 'n'], ['exp', 'Exp', 'n', 'exp_pct']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, exp_pct: pct(r.exp) })),
+};
+
+LISTS.races = {
+  url: (q) => 'races?' + new URLSearchParams([...q].filter(([k]) => k === 'q')),
+  filters: (q) => `<input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['exp', 'Exp', 'n', 'exp_pct'], ['hp', 'HP/level', 'n'], ['cp', 'CP', 'n']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, exp_pct: pct(r.exp) })),
+};
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -196,7 +217,7 @@ async function drawList(tab, r) {
     cache.set(url, rows);
   }
   if (el.dataset.url !== url) return; // a newer route drew meanwhile
-  drawRows(L.cols(r.q), rows, tab, r);
+  drawRows(L.cols(r.q), L.shape ? L.shape(rows) : rows, tab, r);
 }
 
 function drawRows(cols, rows, tab, r) {
@@ -428,6 +449,50 @@ const DETAILS = {
       ${card('Behaviour', behaviour)}
       ${card('Where', where || '<span class="muted">No lair makes it and it’s no room’s NPC.</span>')}
       ${card('Description and text', talk, true)}
+    </div>${raw(v.raw)}`;
+  },
+
+  classes(v) {
+    const sub = [`${pct(v.exp)} experience`, v.magic === 'None' ? 'no magic' : v.magic, `#${v.id}`].join(' · ');
+    const stats = dl([
+      ['Hit points', `${num(v.hp_base)} a level, plus up to ${num(v.hp_random)} at random`],
+      ['Experience', pct(v.exp)],
+      ['Combat', num(v.combat)],
+      ['Weapons', esc(v.weapons)],
+      ['Armour', `up to ${esc(v.armour)}`],
+      ['Magic', v.magery === 'None' ? 'none' : `${esc(v.magery)}, level ${v.magelvl}`],
+      ['Characters', num(v.characters)],
+    ]);
+    const titles = v.titles && v.titles.length
+      ? table(['Levels', 'Title'], v.titles.map((t) => [t.from === t.to ? t.from : `${t.from}–${t.to}`, esc(t.male) + (t.female ? ` <span class="muted">/ ${esc(t.female)}</span>` : '')]))
+        + `<p class="muted">Past level ${v.titles[v.titles.length - 1].to}, the game's built-in title.</p>`
+      : '';
+    const trainers = table(['Trainer', 'Levels', 'Where'], v.trainers.map((t) => [link(t.shop), `${t.min}–${t.max}`, links(t.rooms)]));
+    const spells = table(['Spell', 'Command', 'Level', 'Magic level', 'Mana'], v.spells.map((s) => [link(s.spell), esc(s.short), s.level, s.magelvl, s.mana]));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Class', stats)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card('Trained at', trainers)}
+      ${card('Level titles', titles)}
+      ${card(`Spells it can cast (${v.spells.length})`, spells, true)}
+      ${card(`Items only some classes may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
+    </div>${raw(v.raw)}`;
+  },
+
+  races(v) {
+    const sub = [`${pct(v.exp)} experience`, `#${v.id}`].join(' · ');
+    const stats = dl([
+      ['Experience', pct(v.exp)],
+      ['Hit points', `${v.hp > 0 ? '+' : ''}${num(v.hp)} a level`],
+      ['Character points', `${num(v.cp)} to start`],
+      ['Characters', num(v.characters)],
+    ]);
+    const range = table(['Stat', 'Min', 'Max'], v.stats.map((s) => [esc(s.stat), num(s.min), num(s.max)]));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Race', stats)}
+      ${card('Stats', range)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card(`Items only some races may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
     </div>${raw(v.raw)}`;
   },
 

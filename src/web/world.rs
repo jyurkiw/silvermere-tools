@@ -107,6 +107,8 @@ pub struct World {
     pub monster_items: Table,
     pub monster_spells: Table,
     pub monster_state: Table,
+    pub class_abilities: Table,
+    pub race_abilities: Table,
     pub spells: Table,
     pub classes: Table,
     pub races: Table,
@@ -130,6 +132,12 @@ pub struct World {
     pub shop_ix: HashMap<i64, usize>,
     pub message_ix: HashMap<i64, usize>,
     pub monster_state_ix: HashMap<i64, usize>,
+    pub class_abilities_of: HashMap<i64, Vec<usize>>,
+    pub race_abilities_of: HashMap<i64, Vec<usize>>,
+    /// class → its `item_classes` rows (the items only it, and others listed, may use)
+    pub items_of_class: HashMap<i64, Vec<usize>>,
+    /// race → its `item_races` rows
+    pub items_of_race: HashMap<i64, Vec<usize>>,
     pub room_state_ix: HashMap<i64, usize>,
     /// `rooms.id` → its place
     pub room_id: HashMap<i64, Key>,
@@ -181,6 +189,8 @@ impl World {
             monster_items: t("monster_items", "monster, slot").await?,
             monster_spells: t("monster_spells", "monster, slot").await?,
             monster_state: t("monster_state", "monster_id").await?,
+            class_abilities: t("class_abilities", "class, slot").await?,
+            race_abilities: t("race_abilities", "race, slot").await?,
             spells: t("spells", "number").await?,
             classes: t("classes", "number").await?,
             races: t("races", "number").await?,
@@ -232,6 +242,10 @@ impl World {
         self.shop_ix = self.shops.by("number");
         self.message_ix = self.messages.by("number");
         self.monster_state_ix = self.monster_state.by("monster_id");
+        self.class_abilities_of = self.class_abilities.group("class");
+        self.race_abilities_of = self.race_abilities.group("race");
+        self.items_of_class = self.item_classes.group("class");
+        self.items_of_race = self.item_races.group("race");
         self.room_state_ix = self.room_state.by("room_id");
         self.room_id = self
             .db_rooms

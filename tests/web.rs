@@ -329,3 +329,124 @@ async fn reload_reads_the_world_again() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(c.get("/api/items/65").await["name"], "broadsword");
 }
+
+#[tokio::test]
+async fn classes_and_races() {
+    let w = armoury().await;
+    w.insert(
+        "classes",
+        &[
+            ("number", V::I(12)),
+            ("name", V::T("Mage")),
+            ("basehp", V::I(3)),
+            ("hplevel", V::I(3)),
+            ("exp", V::I(40)),
+            ("magery", V::I(1)),
+            ("magelvl", V::I(2)),
+            ("weapon", V::I(9)),
+            ("armour", V::I(1)),
+            ("titles", V::I(3012)),
+        ],
+    )
+    .await;
+    w.insert(
+        "text_blocks",
+        &[
+            ("number", V::I(3012)),
+            ("part", V::I(0)),
+            (
+                "text",
+                V::T("Apprentice\r\nConjurer|Conjuress\r\nConjurer|Conjuress\r\n"),
+            ),
+        ],
+    )
+    .await;
+    for (n, name, magery, magelvl) in [
+        (1, "magic missile", 1, 1),
+        (4, "burning summon", 1, 0),
+        (2, "fireball", 1, 3),
+        (3, "minor healing", 2, 1),
+    ] {
+        w.insert(
+            "spells",
+            &[
+                ("number", V::I(n)),
+                ("name", V::T(name)),
+                ("magery", V::I(magery)),
+                ("magelvl", V::I(magelvl)),
+                ("level", V::I(if n == 4 { 0 } else { 1 })),
+            ],
+        )
+        .await;
+    }
+    w.insert(
+        "shops",
+        &[
+            ("number", V::I(22)),
+            ("name", V::T("Mage Training Room")),
+            ("shop_type", V::I(8)),
+            ("trainclass", V::I(12)),
+            ("minlevel", V::I(1)),
+            ("maxlevel", V::I(10)),
+        ],
+    )
+    .await;
+    w.insert(
+        "item_classes",
+        &[("item", V::I(64)), ("slot", V::I(0)), ("class", V::I(12))],
+    )
+    .await;
+    w.insert(
+        "races",
+        &[
+            ("number", V::I(1)),
+            ("name", V::T("Human")),
+            ("basecp", V::I(100)),
+            ("minstr", V::I(40)),
+            ("maxstr", V::I(100)),
+        ],
+    )
+    .await;
+    w.insert(
+        "race_abilities",
+        &[
+            ("race", V::I(1)),
+            ("slot", V::I(0)),
+            ("ability", V::I(1)),
+            ("value", V::I(5)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["counts"]["classes"], 1);
+    let list = c.get("/api/classes").await;
+    assert_eq!(list[0]["magic"], "Mage 2");
+    let mage = c.get("/api/classes/12").await;
+    assert_eq!(mage["weapons"], "Limited");
+    // its school up to its magery level: not fireball (3), not the priest's spell, not the
+    // level-0 monster spell
+    let spells: Vec<&str> = mage["spells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["spell"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(spells, ["magic missile"]);
+    assert_eq!(
+        mage["titles"][1],
+        json!({"from": 2, "to": 3, "male": "Conjurer", "female": "Conjuress"})
+    );
+    assert_eq!(mage["trainers"][0]["shop"]["name"], "Mage Training Room");
+    assert_eq!(mage["items"][0]["name"], "longsword");
+    assert_eq!(c.get("/api/items/64").await["classes"][0]["t"], "class");
+
+    let human = c.get("/api/races/1").await;
+    assert_eq!(human["cp"], 100);
+    assert_eq!(
+        human["stats"][0],
+        json!({"stat": "Strength", "min": 40, "max": 100})
+    );
+    assert_eq!(human["abilities"].as_array().unwrap().len(), 1);
+    assert_eq!(c.status("/api/races/9").await, StatusCode::NOT_FOUND);
+    assert_eq!(c.get("/api/search?q=human").await[0]["kind"], "race");
+}

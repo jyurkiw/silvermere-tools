@@ -172,6 +172,10 @@ pub fn router(app: Shared) -> Router {
         .route("/api/items/{n}", get(item))
         .route("/api/monsters", get(monsters))
         .route("/api/monsters/{n}", get(monster))
+        .route("/api/classes", get(classes))
+        .route("/api/classes/{n}", get(class))
+        .route("/api/races", get(races))
+        .route("/api/races/{n}", get(race))
         .route("/api/maps", get(maps))
         .route("/api/maps/{map}/rooms", get(map_rooms))
         .route("/api/rooms/{map}/{room}", get(room))
@@ -239,6 +243,22 @@ async fn monsters(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn monster(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
     found(a.world().monster(n), || format!("no monster {n}"))
+}
+
+async fn classes(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().class_list(&q))
+}
+
+async fn class(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().class(n), || format!("no class {n}"))
+}
+
+async fn races(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().race_list(&q))
+}
+
+async fn race(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().race(n), || format!("no race {n}"))
 }
 
 async fn maps(State(a): State<Shared>) -> Response {

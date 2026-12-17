@@ -130,7 +130,7 @@ A monster or room a pack adds gets a row of its own. One a pack changes (a stock
 
 ### The web page
 
-`smt serve` serves the world as a web page at http://127.0.0.1:8470/: a tab for each kind of thing, a list beside the entry picked from it, and every item, monster and room an entry names is a link. Read-only. Items show where to get them (shops and prices, monsters that carry them, rooms they're placed or lying in, exits they open); monsters show their attacks with the attack's message text, what they carry, the lairs that make them and how many are alive; rooms show their exits in words, what's in them now and the rooms that lead to them. Every page ends with the record as stored.
+`smt serve` serves the world as a web page at http://127.0.0.1:8470/: a tab for each kind of thing, a list beside the entry picked from it, and every item, monster and room an entry names is a link. Read-only. Items show where to get them (shops and prices, monsters that carry them, rooms they're placed or lying in, exits they open); monsters show their attacks with the attack's message text, what they carry, the lairs that make them and how many are alive; rooms show their exits in words, what's in them now and the rooms that lead to them. Classes show their hit points, weapons, armour and magic, level titles, the spells they can cast, their trainers and the items limited to them; races their stat ranges, abilities and the items limited to them. Every page ends with the record as stored.
 
 ```sh
 smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
