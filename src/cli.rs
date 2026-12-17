@@ -58,6 +58,29 @@ pub enum Command {
         #[command(subcommand)]
         action: MonsterAction,
     },
+    /// Build a MudPlay game-data set of the world as the server runs it: a base set imported
+    /// from the stock MDB, plus the monsters and rooms the script packs add or change.
+    MudplaySet(MudplaySetArgs),
+}
+
+/// `smt mudplay-set`.
+#[derive(Debug, Args)]
+pub struct MudplaySetArgs {
+    /// The set to build over: a MudPlay set folder imported from the stock MDB, such as
+    /// `%LOCALAPPDATA%\MudPlay\game data\data-v1.11p`.
+    #[arg(long)]
+    pub base: PathBuf,
+    /// The set folder to write, beside the base (its folder name is the set's name in
+    /// MudPlay). Its tables are replaced; MudPlay's own files there (loops, edits) are kept.
+    #[arg(long)]
+    pub out: PathBuf,
+    /// The server's scripts folder: the one holding `packs` and `ids.lock`.
+    #[arg(long)]
+    pub scripts: PathBuf,
+    /// Also report the stock records whose columns, as smt writes them, differ from the
+    /// base set's: a check of the mapping.
+    #[arg(long)]
+    pub verify: bool,
 }
 
 /// `smt item ...`.

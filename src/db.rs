@@ -58,6 +58,11 @@ impl Db {
         })
     }
 
+    /// silvermere-db's own handle, for its repositories (whole records rather than rows).
+    pub fn repos(&self) -> &silvermere_db::pool::Db {
+        &self.inner
+    }
+
     /// The rows of a query.
     pub async fn rows(&self, sql: &str, args: &[Arg]) -> Result<Vec<AnyRow>> {
         Ok(query(sql, args).fetch_all(&self.inner.pool()).await?)
