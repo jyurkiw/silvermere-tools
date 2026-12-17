@@ -705,3 +705,87 @@ async fn spells_and_who_uses_them() {
     assert!(c.get("/api/search?q=burning").await[0]["kind"] == "spell");
     assert_eq!(c.status("/api/spells/99").await, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn orphaned_monsters() {
+    let w = armoury().await;
+    // the mercenary (20) has the armoury's lair; these others:
+    for (n, name, montype, genindex) in [
+        (30, "lost wraith", 5, 4), // nothing brings it in
+        (31, "imp", 5, 4),         // a spell's Summon Creature
+        (32, "rat", 2, 3),         // a Normal room's pool: group 2, levels 1-5
+        (33, "stone golem", 5, 9), // a room script's summon
+        (34, "big rat", 2, 9),     // group 2 but above the pool's levels
+    ] {
+        w.insert(
+            "monsters",
+            &[
+                ("number", V::I(n)),
+                ("name", V::T(name)),
+                ("montype", V::I(montype)),
+                ("genindex", V::I(genindex)),
+            ],
+        )
+        .await;
+    }
+    w.insert(
+        "spells",
+        &[
+            ("number", V::I(7)),
+            ("name", V::T("call imp")),
+            ("level", V::I(0)),
+        ],
+    )
+    .await;
+    w.insert(
+        "spell_abilities",
+        &[
+            ("spell", V::I(7)),
+            ("slot", V::I(0)),
+            ("ability", V::I(12)),
+            ("value", V::I(31)),
+        ],
+    )
+    .await;
+    w.insert(
+        "text_blocks",
+        &[
+            ("number", V::I(60)),
+            ("part", V::I(0)),
+            ("text", V::T("pull lever:summon 33\r\n")),
+        ],
+    )
+    .await;
+    w.insert(
+        "rooms",
+        &[
+            ("map", V::I(1)),
+            ("room", V::I(5)),
+            ("name", V::T("Sewer")),
+            ("room_type", V::I(0)),
+            ("maxmonsters", V::I(3)),
+            ("mongroup", V::I(2)),
+            ("minlevel", V::I(1)),
+            ("maxlevel", V::I(5)),
+            ("cmdtext", V::I(60)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+    let ids = |v: Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(c.get("/api/monsters?orphan=1").await), [30, 34]);
+    assert_eq!(c.get("/api/meta").await["counts"]["orphan_monsters"], 2);
+    assert_eq!(c.get("/api/monsters/30").await["orphan"], true);
+    assert_eq!(c.get("/api/monsters/20").await["orphan"], false);
+    let imp = c.get("/api/monsters/31").await;
+    assert_eq!(imp["summoned"][0]["link"]["name"], "call imp");
+    let golem = c.get("/api/monsters/33").await;
+    assert_eq!(golem["summoned"][0]["how"], "\"pull lever\" summons it");
+    assert_eq!(golem["summoned"][0]["link"]["t"], "room");
+}

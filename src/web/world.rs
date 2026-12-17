@@ -61,6 +61,8 @@ pub enum Owner {
     Item(i64),
     /// A monster's talk.
     Monster(i64),
+    /// A spell's "Trigger Text Block".
+    Spell(i64),
 }
 
 /// A script clause: its word, lower case, and its numbers.
@@ -95,15 +97,32 @@ fn script_jump(verb: &str, args: &[i64]) -> Option<i64> {
     .filter(|&b| b != 0)
 }
 
-/// What a clause does with a spell: `cast N` casts it, `learnspell N` teaches it.
-fn script_spell(verb: &str, args: &[i64]) -> Option<(i64, &'static str)> {
-    let what = match verb {
-        "cast" => "casts it",
-        "learnspell" => "teaches it",
+/// What a script names: a spell (cast or taught) or a monster (summoned).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Thing {
+    Spell,
+    Monster,
+}
+
+/// A script's effect: the thing, its number, and what the script does with it.
+pub type Effect = (Thing, i64, &'static str);
+
+/// What a clause does: `cast N` casts spell N, `learnspell N` teaches it, `summon N`
+/// summons monster N.
+fn script_effect(verb: &str, args: &[i64]) -> Option<Effect> {
+    let (thing, what) = match verb {
+        "cast" => (Thing::Spell, "casts it"),
+        "learnspell" => (Thing::Spell, "teaches it"),
+        "summon" => (Thing::Monster, "summons it"),
         _ => return None,
     };
-    args.first().map(|&n| (n, what))
+    args.first().map(|&n| (thing, n, what))
 }
+
+/// The ability that runs a text block: "Trigger Text Block".
+const ABILITY_TEXT_BLOCK: i64 = 148;
+/// The ability that summons a monster: "Summon Creature".
+pub const ABILITY_SUMMON: i64 = 12;
 
 /// The cross-reference index.
 #[derive(Debug, Default)]
@@ -120,11 +139,16 @@ pub struct Xref {
     pub item_exits: HashMap<i64, Vec<(Key, &'static str)>>,
     /// spell → exits that name it
     pub spell_exits: HashMap<i64, Vec<(Key, &'static str)>>,
-    /// spell → the scripts (command text blocks) that cast or teach it: whose, and how
-    pub spell_scripts: HashMap<i64, Vec<(Owner, String)>>,
+    /// (spell or monster) → the scripts (text blocks) that cast, teach or summon it:
+    /// whose, and how
+    pub scripts: HashMap<(Thing, i64), Vec<(Owner, String)>>,
     /// The spells something uses: a class learns it, or a monster, item, spell, room,
     /// exit or script names it (what a spell page lists). The rest are orphans.
     pub spells_used: std::collections::HashSet<i64>,
+    /// The monsters the game can bring in: a lair or a room spawns it, it's a room's own
+    /// monster or NPC, or a "Summon Creature" ability or a script summons it. The rest are
+    /// orphans.
+    pub monsters_used: std::collections::HashSet<i64>,
     /// monster → lairs that make it
     pub monster_lairs: HashMap<i64, Vec<Key>>,
     /// monster → rooms it's the NPC of
@@ -575,9 +599,55 @@ impl World {
                 .push(i);
             x.active_of.entry(a.i("knownnum")).or_default().push(i);
         }
-        x.spell_scripts = self.spell_scripts();
+        x.scripts = self.scripts();
         x.spells_used = self.spells_used(&x);
+        x.monsters_used = self.monsters_used(&x);
         self.xref = x;
+    }
+
+    /// The monsters the game can bring in (see [`Xref::monsters_used`]), only those that
+    /// exist.
+    fn monsters_used(&self, x: &Xref) -> std::collections::HashSet<i64> {
+        let mut used: Vec<i64> = Vec::new();
+        used.extend(x.monster_lairs.keys());
+        used.extend(x.monster_npc.keys());
+        // a room's spawns, as the engine's generate_monster picks them: Normal, Shop, Arena
+        // and Lair rooms that hold monsters; its specific monster, else the pool of its
+        // group and level range (none when the range's top is 0); and its own monster
+        for room in &self.rooms {
+            let Some(d) = room.db.map(|d| self.db_rooms.row(d)) else {
+                continue;
+            };
+            used.push(d.i("specmon"));
+            if (0..=ROOM_LAIR).contains(&d.i("room_type")) && d.i("maxmonsters") > 0 {
+                used.extend(self.lair_monsters(
+                    d.i("genmonster"),
+                    d.i("mongroup"),
+                    d.i("minlevel"),
+                    d.i("maxlevel"),
+                ));
+            }
+        }
+        for t in [
+            &self.item_abilities,
+            &self.monster_abilities,
+            &self.spell_abilities,
+        ] {
+            used.extend(
+                t.iter()
+                    .filter(|a| a.i("ability") == ABILITY_SUMMON)
+                    .map(|a| a.i("value")),
+            );
+        }
+        used.extend(
+            x.scripts
+                .keys()
+                .filter(|(t, _)| *t == Thing::Monster)
+                .map(|&(_, n)| n),
+        );
+        used.into_iter()
+            .filter(|n| self.monster_ix.contains_key(n))
+            .collect()
     }
 
     /// The spells something uses (see [`Xref::spells_used`]), only those that exist.
@@ -624,70 +694,98 @@ impl World {
         used.extend(self.rooms.iter().map(|r| r.spell));
         used.extend(self.db_rooms.iter().map(|r| r.i("picktrap")));
         used.extend(x.spell_exits.keys());
-        used.extend(x.spell_scripts.keys());
+        used.extend(
+            x.scripts
+                .keys()
+                .filter(|(t, _)| *t == Thing::Spell)
+                .map(|&(_, n)| n),
+        );
         used.into_iter()
             .filter(|n| self.spell_ix.contains_key(n))
             .collect()
     }
 
-    /// Spell → the scripts that cast or teach it. A command line counts what its own
-    /// clauses do and everything the blocks it goes on in do, however deep (each block's
-    /// spells worked out once).
-    fn spell_scripts(&self) -> HashMap<i64, Vec<(Owner, String)>> {
-        let mut memo: HashMap<i64, Vec<(i64, &'static str)>> = HashMap::new();
-        let mut owners: Vec<(Owner, i64)> = self
+    /// (spell or monster) → the scripts that cast, teach or summon it. A command line
+    /// counts what its own clauses do and everything the blocks it goes on in do, however
+    /// deep (each block worked out once). A block an ability triggers is all clauses.
+    fn scripts(&self) -> HashMap<(Thing, i64), Vec<(Owner, String)>> {
+        let mut memo: HashMap<i64, Vec<Effect>> = HashMap::new();
+        let mut commands: Vec<(Owner, i64)> = self
             .rooms
             .iter()
             .filter(|r| r.cmd != 0)
             .map(|r| (Owner::Room((r.map, r.room)), r.cmd))
             .collect();
-        owners.extend(
+        commands.extend(
             self.items
                 .iter()
                 .filter(|r| r.i("textnum") != 0)
                 .map(|r| (Owner::Item(r.i("number")), r.i("textnum"))),
         );
-        owners.extend(
+        commands.extend(
             self.monsters
                 .iter()
                 .filter(|r| r.i("talktext") != 0)
                 .map(|r| (Owner::Monster(r.i("number")), r.i("talktext"))),
         );
-        let mut out: HashMap<i64, Vec<(Owner, String)>> = HashMap::new();
-        for (owner, block) in owners {
+        let mut out: HashMap<(Thing, i64), Vec<(Owner, String)>> = HashMap::new();
+        let mut add = |owner: Owner, how: String, (thing, n, _): Effect| {
+            let v = out.entry((thing, n)).or_default();
+            if !v.iter().any(|(o, h)| *o == owner && *h == how) {
+                v.push((owner, how));
+            }
+        };
+        for (owner, block) in commands {
             for line in self.text(block).unwrap_or("").split(['\r', '\n']) {
                 let Some((phrase, clauses)) = script_line(line) else {
                     continue;
                 };
-                let mut spells: Vec<(i64, &'static str)> = Vec::new();
+                let mut effects: Vec<Effect> = Vec::new();
                 for (verb, args) in &clauses {
-                    spells.extend(script_spell(verb, args));
+                    effects.extend(script_effect(verb, args));
                     if let Some(b) = script_jump(verb, args) {
-                        spells.extend(self.block_spells(b, &mut memo, &mut Vec::new()));
+                        effects.extend(self.block_effects(b, &mut memo, &mut Vec::new()));
                     }
                 }
-                spells.sort_unstable();
-                spells.dedup();
-                for (n, what) in spells {
-                    let v = out.entry(n).or_default();
-                    let how = format!("\"{phrase}\" {what}");
-                    if !v.iter().any(|(o, h)| *o == owner && *h == how) {
-                        v.push((owner, how));
-                    }
+                effects.sort_unstable();
+                effects.dedup();
+                for e in effects {
+                    add(owner, format!("\"{phrase}\" {}", e.2), e);
+                }
+            }
+        }
+        // the blocks abilities trigger
+        let triggered = [
+            (&self.item_abilities, "item"),
+            (&self.monster_abilities, "monster"),
+            (&self.spell_abilities, "spell"),
+        ];
+        for (table, col) in triggered {
+            for a in table
+                .iter()
+                .filter(|a| a.i("ability") == ABILITY_TEXT_BLOCK)
+            {
+                let owner = match col {
+                    "item" => Owner::Item(a.i(col)),
+                    "monster" => Owner::Monster(a.i(col)),
+                    _ => Owner::Spell(a.i(col)),
+                };
+                for e in self.block_effects(a.i("value"), &mut memo, &mut Vec::new()) {
+                    add(owner, format!("its text block {} {}", a.i("value"), e.2), e);
                 }
             }
         }
         out
     }
 
-    /// Every spell block `b` casts or teaches, its jumps followed (`path`: the blocks being
-    /// worked out, so a loop ends).
-    fn block_spells(
+    /// Every effect of block `b`, its jumps followed (`path`: the blocks being worked out,
+    /// so a loop ends).
+    fn block_effects(
         &self,
         b: i64,
-        memo: &mut HashMap<i64, Vec<(i64, &'static str)>>,
+        memo: &mut HashMap<i64, Vec<Effect>>,
         path: &mut Vec<i64>,
-    ) -> Vec<(i64, &'static str)> {
+    ) -> Vec<Effect> {
         if let Some(v) = memo.get(&b) {
             return v.clone();
         }
@@ -695,22 +793,22 @@ impl World {
             return Vec::new();
         }
         path.push(b);
-        let mut spells = Vec::new();
+        let mut effects = Vec::new();
         // a block gone on in is all clauses, its lines' first parts too (a random table's
         // roll is no clause and does nothing)
         for line in self.text(b).unwrap_or("").split(['\r', '\n']) {
             for (verb, args) in line.split(':').map(clause) {
-                spells.extend(script_spell(&verb, &args));
+                effects.extend(script_effect(&verb, &args));
                 if let Some(next) = script_jump(&verb, &args) {
-                    spells.extend(self.block_spells(next, memo, path));
+                    effects.extend(self.block_effects(next, memo, path));
                 }
             }
         }
         path.pop();
-        spells.sort_unstable();
-        spells.dedup();
-        memo.insert(b, spells.clone());
-        spells
+        effects.sort_unstable();
+        effects.dedup();
+        memo.insert(b, effects.clone());
+        effects
     }
 
     /// The text of message `n`'s three parts, or `None`.

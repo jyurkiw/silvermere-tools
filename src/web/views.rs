@@ -14,7 +14,7 @@ use silvermere_types::names::{
 
 use super::mudset::Ref;
 use super::raw::R;
-use super::world::{Carry, Key, Owner, Room, World};
+use super::world::{Carry, Key, Owner, Room, Thing, World};
 use crate::items::{CATEGORIES, CHARM};
 use crate::lookup::named;
 use crate::wealth::{Purse, summary};
@@ -431,6 +431,7 @@ impl World {
         let align = q.get("align").and_then(|t| t.parse::<i64>().ok());
         let undead = q.get("undead").is_some_and(|v| v == "1");
         let lair = q.get("lair").is_some_and(|v| v == "1");
+        let orphan = q.get("orphan").is_some_and(|v| v == "1");
         let rows: Vec<Value> = self
             .monsters
             .iter()
@@ -438,6 +439,7 @@ impl World {
             .filter(|r| align.is_none_or(|a| r.i("alignment") == a))
             .filter(|r| !undead || r.i("undead") != 0)
             .filter(|r| !lair || self.xref.monster_lairs.contains_key(&r.i("number")))
+            .filter(|r| !orphan || !self.xref.monsters_used.contains(&r.i("number")))
             .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
             .map(|r| {
                 json!({
@@ -453,6 +455,46 @@ impl World {
             })
             .collect();
         json!(rows)
+    }
+
+    /// What summons monster `n`: "Summon Creature" abilities and scripts.
+    fn summoners(&self, n: i64) -> Vec<Value> {
+        use super::world::ABILITY_SUMMON;
+        let mut out: Vec<Value> = Vec::new();
+        let tables: [(&super::raw::Table, &str); 3] = [
+            (&self.item_abilities, "item"),
+            (&self.monster_abilities, "monster"),
+            (&self.spell_abilities, "spell"),
+        ];
+        for (table, col) in tables {
+            for a in table
+                .iter()
+                .filter(|a| a.i("ability") == ABILITY_SUMMON && a.i("value") == n)
+            {
+                let link = match col {
+                    "item" => self.item_link(a.i(col)),
+                    "monster" => self.monster_link(a.i(col)),
+                    _ => self.spell_link(a.i(col)),
+                };
+                out.push(json!({"link": link, "how": "Summon Creature"}));
+            }
+        }
+        for (owner, how) in self
+            .xref
+            .scripts
+            .get(&(Thing::Monster, n))
+            .into_iter()
+            .flatten()
+        {
+            let link = match *owner {
+                Owner::Room(key) => self.room_link(key),
+                Owner::Item(i) => self.item_link(i),
+                Owner::Monster(m) => self.monster_link(m),
+                Owner::Spell(s) => self.spell_link(s),
+            };
+            out.push(json!({"link": link, "how": how}));
+        }
+        out
     }
 
     /// `GET /api/monsters/{n}`.
@@ -567,6 +609,8 @@ impl World {
             "death": self.message_json(r.i("deathmsg")),
             "lairs": self.rooms_json(self.xref.monster_lairs.get(&n)),
             "npc_of": self.rooms_json(self.xref.monster_npc.get(&n)),
+            "summoned": self.summoners(n),
+            "orphan": !self.xref.monsters_used.contains(&n),
             "alive": state.map(|s| s.i("curalive")),
             "killed_at": state.map(|s| s.i("killed_at")).filter(|&k| k != 0),
             "active": alive,
@@ -1067,13 +1111,21 @@ impl World {
                 rooms.push(json!({"room": self.room_link(key), "how": "pick-lock trap"}));
             }
         }
-        for (owner, how) in self.xref.spell_scripts.get(&n).into_iter().flatten() {
+        let mut spells = spells;
+        for (owner, how) in self
+            .xref
+            .scripts
+            .get(&(Thing::Spell, n))
+            .into_iter()
+            .flatten()
+        {
             match *owner {
                 Owner::Room(key) => rooms.push(json!({"room": self.room_link(key), "how": how})),
                 Owner::Item(i) => items.push(json!({"link": self.item_link(i), "how": how})),
                 Owner::Monster(m) => {
                     monsters.push(json!({"monster": self.monster_link(m), "how": how}))
                 }
+                Owner::Spell(s) => spells.push(json!({"link": self.spell_link(s), "how": how})),
             }
         }
         for &(key, dir) in self.xref.spell_exits.get(&n).into_iter().flatten() {
@@ -1168,6 +1220,7 @@ impl World {
                 "classes": self.classes.len(),
                 "help": self.help.len(),
                 "races": self.races.len(),
+                "orphan_monsters": self.monsters.len() - self.xref.monsters_used.len(),
                 "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
                 "orphan_spells": self.spells.len() - self.xref.spells_used.len(),
             },

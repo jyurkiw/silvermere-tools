@@ -166,13 +166,14 @@ const LISTS = {
     key: (r) => [r.id],
   },
   monsters: {
-    url: (q) => 'monsters?' + new URLSearchParams([...q].filter(([k]) => ['type', 'align', 'undead', 'lair', 'q'].includes(k))),
+    url: (q) => 'monsters?' + new URLSearchParams([...q].filter(([k]) => ['type', 'align', 'undead', 'lair', 'orphan', 'q'].includes(k))),
     filters: (q) => `
       <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
       <select data-f="type" aria-label="Type">${options(meta.enums.monster_types, q.get('type'), 'Any type')}</select>
       <select data-f="align" aria-label="Alignment">${options(meta.enums.alignments, q.get('align'), 'Any alignment')}</select>
       <label><input type="checkbox" data-f="undead" ${q.get('undead') === '1' ? 'checked' : ''}> undead</label>
-      <label><input type="checkbox" data-f="lair" ${q.get('lair') === '1' ? 'checked' : ''}> has lair</label>`,
+      <label><input type="checkbox" data-f="lair" ${q.get('lair') === '1' ? 'checked' : ''}> has lair</label>
+      <label title="Built but never put in the game: no room spawns it, no lair makes it, nothing summons it"><input type="checkbox" data-f="orphan" ${q.get('orphan') === '1' ? 'checked' : ''}> orphaned (${num(meta.counts.orphan_monsters)})</label>`,
     cols: () => [['id', '#', 'n'], ['name', 'Name'], ['xp', 'XP', 'n'], ['hp', 'HP', 'n'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['align', 'Alignment']],
     key: (r) => [r.id],
   },
@@ -423,7 +424,7 @@ const DETAILS = {
   },
 
   monsters(v) {
-    const sub = [v.type, v.align, v.undead && 'undead', v.role, `${num(v.xp)} XP (${num(v.exp)} × ${num(v.level)})`, `#${v.id}`].filter(Boolean).join(' · ');
+    const sub = [v.orphan && 'orphaned', v.type, v.align, v.undead && 'undead', v.role, `${num(v.xp)} XP (${num(v.exp)} × ${num(v.level)})`, `#${v.id}`].filter(Boolean).join(' · ');
     const combat = dl([
       ['HP', `${num(v.hp)} <span class="muted">(+${num(v.hp_regen)} a tick)</span>`],
       ['AC / DR', `${v.ac} / ${v.dr}`],
@@ -456,6 +457,7 @@ const DETAILS = {
     const where = dl([
       ['Lairs', v.lairs.length ? links(v.lairs) : null],
       ['NPC of', v.npc_of.length ? links(v.npc_of) : null],
+      ['Summoned by', v.summoned.length ? v.summoned.map((s) => `${link(s.link)} <span class="muted">${esc(s.how)}</span>`).join('<br>') : null],
       ['Alive now', v.alive == null ? null : `${num(v.alive)} ${live}`],
       ['Last killed', v.killed_at ? new Date(v.killed_at * 1000).toLocaleString() + ' ' + live : null],
       ['Where now', v.active.length ? v.active.map((a) => `${link(a.room)} <span class="muted">${a.hp}/${a.maxhp} HP</span>`).join('<br>') + ' ' + live : null],
@@ -468,7 +470,9 @@ const DETAILS = {
       ${card('Casts', casts)}
       ${card('Abilities', abilities(v.abilities))}
       ${card('Behaviour', behaviour)}
-      ${card('Where', where || '<span class="muted">No lair makes it and it’s no room’s NPC.</span>')}
+      ${card('Where', where || (v.orphan
+        ? '<span class="muted">Orphaned: no room spawns it, no lair makes it and nothing summons it.</span>'
+        : '<span class="muted">Spawns in rooms by its type and level.</span>'))}
       ${card('Description and text', talk, true)}
     </div>${raw(v.raw)}`;
   },
