@@ -22,6 +22,16 @@
   <section class="list" id="list" aria-label="List"></section>
   <section class="detail" id="detail" aria-label="Detail"></section>
 </main>
+<main class="mapview" id="mapview" hidden>
+  <div class="maptools" id="maptools"></div>
+  <div class="mapwrap" id="mapwrap">
+    <canvas id="map" aria-label="Map: drag to move, wheel to zoom, click a room to pick it, right-click or ctrl-click to leave the map by its exits"></canvas>
+    <div class="maphover" id="maphover" hidden></div>
+    <div class="mapmenu" id="mapmenu" role="menu" hidden></div>
+  </div>
+  <aside class="mappanel" id="mappanel" aria-label="The room picked on the map"></aside>
+</main>
+<script src="/d3.min.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

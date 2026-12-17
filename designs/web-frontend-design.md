@@ -178,7 +178,12 @@ Filtering, sorting and paging are done on the server against the snapshot, so th
 - *Generation*: the set's lair summary (`(Max 2): 802,832,882,923,[29-13-13-2]`), shown as the most monsters, the monsters as links and the group index. Next to it, the lair group's averages from the set's `Lairs.json`: exp, damage (physical and spell), HP, AC, DR, MR, the number of lairs in the group, the average walk between them.
 - *Specials*: shop or bank or trainer (a link), room command text, room spell, light, regeneration delay. From the database: gang house, pick-trap spell, death room and hang-up room.
 - *Linked from*: rooms with exits leading here.
-- *Phase 2*: a small graph of the map around this room (rooms within three exits), drawn with SVG from the exits. A whole-map view comes later, if a map's layout can be worked out well enough.
+- *Phase 2*: a small graph of the map around this room (rooms within three exits), drawn with SVG from the exits. A whole-map view comes later, if a map's layout can be worked out well enough. (Superseded 2026-12-17 by the Map tab, described next.)
+
+**Map.** Built 2026-12-17. The rooms on a grid, north up, one floor at a time, drawn on a `<canvas>` with d3's zoom (d3 7.9.0, embedded like the other assets). The layout is MudPlay's (`Game/Map/BfsMapper.cs`), ported to Rust in `src/web/map.rs` so it runs on the server and is tested with the rest: a breadth-first walk placing each room at the free cell where most of its exits line up, tunnelling a path under a foreign structure, a refining pass, and retries from central rooms while exits bend. Up and down aren't followed; cast exits into one-way pockets and text exits to other floors aren't either. Each area is always laid out from its best-connected room, and the layouts are cached per snapshot. How the exits are sorted into lines (adjacent, dashed bridge, stub; trap halves, action, hidden, spell bar, one-way arrow) and the colours follow MudPlay's `Controls/MapControl.cs`. Not ported: MudPlay's TBInfo teleport re-hinting, which only changes how a floor is worked out for portals it finds through text blocks.
+
+- `GET /api/map/{map}/{room}`: the layout with the room in it, `focus` the room. `GET /api/map/{map}`: around the map's best-connected room.
+- Clicking a room picks it (`#/map/1/14`); the panel lists its exits, which pick their rooms, and links to its Rooms page. The tab keeps its place while other tabs are shown, and a room page's **Show on map** opens it there, in the middle.
 
 **Shops.** Filters: type (shop, bank, trainer, gang shop…). Detail: description, markup, where it is (rooms), the stock table (item link, price at Charm 50, max quantity, in stock now, restock time, amount and chance). Trainers show their class and level range.
 

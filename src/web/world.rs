@@ -247,6 +247,8 @@ pub struct World {
     pub stock: HashMap<(i64, i64), i64>,
     /// `rooms.id` → its `room_floor_items` rows
     pub floor_of: HashMap<i64, Vec<usize>>,
+    /// `rooms.id` → its `room_exits` rows
+    pub exits_of: HashMap<i64, Vec<usize>>,
 
     /// The rooms shown, by map then room.
     pub rooms: Vec<Room>,
@@ -255,6 +257,11 @@ pub struct World {
     pub maps: BTreeMap<i64, Vec<usize>>,
 
     pub xref: Xref,
+
+    /// The Map tab's graph of the rooms, made when first asked for.
+    pub map_graph: std::sync::OnceLock<super::map::Graph>,
+    /// The Map tab's layouts, by the room each was laid out from.
+    pub map_layouts: std::sync::Mutex<HashMap<Key, std::sync::Arc<serde_json::Value>>>,
 }
 
 impl World {
@@ -366,6 +373,7 @@ impl World {
         self.monster_spells_of = self.monster_spells.group("monster");
         self.shop_items_of = self.shop_items.group("shop");
         self.floor_of = self.room_floor.group("room_id");
+        self.exits_of = self.room_exits.group("room_id");
         self.stock = self
             .shop_stock
             .iter()
@@ -502,7 +510,7 @@ impl World {
     /// The monsters a lair makes, by the rule of `smt monster location`: its own generation
     /// monster if it names one; otherwise those of its group (any, for -1) whose generation
     /// index is inside its level range, and none when the upper limit is 0.
-    fn lair_monsters(&self, genmon: i64, group: i64, min: i64, max: i64) -> Vec<i64> {
+    pub fn lair_monsters(&self, genmon: i64, group: i64, min: i64, max: i64) -> Vec<i64> {
         if genmon != 0 {
             return vec![genmon];
         }

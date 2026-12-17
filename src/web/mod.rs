@@ -8,6 +8,8 @@
 //! The design is `designs/web-frontend-design.md`.
 
 pub mod ansi;
+pub mod exits;
+pub mod map;
 pub mod mudset;
 pub mod raw;
 pub mod views;
@@ -190,6 +192,7 @@ pub fn router(app: Shared) -> Router {
             get(|| async { asset("text/javascript", APP_JS) }),
         )
         .route("/style.css", get(|| async { asset("text/css", STYLE) }))
+        .route("/d3.min.js", get(|| async { asset("text/javascript", D3) }))
         .route("/api/meta", get(meta))
         .route("/api/search", get(search))
         .route("/api/items", get(items))
@@ -205,6 +208,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/maps", get(maps))
         .route("/api/maps/{map}/rooms", get(map_rooms))
         .route("/api/rooms/{map}/{room}", get(room))
+        .route("/api/map/{map}", get(map_of))
+        .route("/api/map/{map}/{room}", get(map_at))
         .route("/api/reload", post(reload))
         .fallback(|| async { not_found("no such page") })
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
@@ -214,6 +219,8 @@ pub fn router(app: Shared) -> Router {
 const INDEX: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const STYLE: &str = include_str!("assets/style.css");
+/// d3 7.9.0 (ISC licence, https://d3js.org), for the map's pan and zoom.
+const D3: &str = include_str!("assets/d3.min.js");
 
 fn asset(ty: &'static str, body: &'static str) -> Response {
     (
@@ -305,6 +312,16 @@ async fn map_rooms(State(a): State<Shared>, Path(map): Path<i64>, Query(q): Q) -
 
 async fn room(State(a): State<Shared>, Path((map, room)): Path<(i64, i64)>) -> Response {
     found(a.world().room((map, room)), || {
+        format!("no room {map}/{room}")
+    })
+}
+
+async fn map_of(State(a): State<Shared>, Path(map): Path<i64>) -> Response {
+    found(a.world().map_of(map), || format!("no map {map}"))
+}
+
+async fn map_at(State(a): State<Shared>, Path((map, room)): Path<(i64, i64)>) -> Response {
+    found(a.world().map_at((map, room)), || {
         format!("no room {map}/{room}")
     })
 }

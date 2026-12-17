@@ -142,3 +142,51 @@ details.raw pre { background: var(--code); padding: 10px; border-radius: 6px; ov
 .empty { color: var(--muted); padding: 30px 0; text-align: center; }
 .error { color: var(--error); }
 .note { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.button { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; background: var(--panel); font-size: 13.5px; }
+.button:hover { border-color: var(--accent); text-decoration: none; }
+.detail .button.onmap { float: right; margin-left: 10px; }
+
+/* The Map tab: the canvas keeps MudPlay's dark map colours in both themes. */
+.split[hidden], .mapview[hidden] { display: none; }
+.mapview { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+.maptools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.maptools label { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--muted); }
+.maptools .count { margin: 0; }
+.mapwrap { position: relative; background: #0e0e0e; min-height: 0; overflow: hidden; }
+.mapwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.mapwrap canvas:active { cursor: grabbing; }
+.mapwrap .empty { position: absolute; inset: 0; color: #888; }
+/* The hover card sits against the room sidebar, on the map's right edge. */
+.maphover {
+  position: absolute; right: 10px; z-index: 3; width: 340px; max-height: calc(100% - 20px); overflow: auto;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 24px #0006; padding: 10px 12px; font-size: 13px;
+}
+.maphover h3 { margin: 0; font-size: 15px; }
+.maphover h4 { margin: 9px 0 3px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.maphover ul { margin: 0; padding-left: 16px; }
+.maphover li { margin: 2px 0; }
+.maphover .rule { color: var(--muted); }
+.mapmenu {
+  position: absolute; z-index: 4; min-width: 220px; max-width: 360px; padding: 4px; margin: 0;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0006; font-size: 13.5px;
+}
+.mapmenu .head { padding: 4px 8px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); margin-bottom: 3px; }
+.mapmenu button { display: block; width: 100%; text-align: left; border: 0; border-radius: 5px; padding: 5px 8px; background: none; }
+.mapmenu button:hover, .mapmenu button:focus-visible { background: var(--sel); }
+.mapmenu button:disabled { color: var(--muted); cursor: default; background: none; }
+.mapmenu .sep { border-top: 1px solid var(--line); margin: 3px 0; }
+.mappanel { border-left: 1px solid var(--line); overflow: auto; padding: 14px 16px 30px; }
+.mappanel h1 { margin: 0; font-size: 20px; line-height: 1.25; }
+.mappanel .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.mappanel table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.mappanel td { padding: 3px 6px 3px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.mappanel h2 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.legend { display: grid; grid-template-columns: 22px 1fr; gap: 3px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.legend i { display: block; width: 22px; height: 16px; background: #0e0e0e; border-radius: 3px; position: relative; }
+.legend i b { position: absolute; left: 6px; top: 3px; width: 10px; height: 10px; border: 1px solid; }
+.legend i s { position: absolute; left: 2px; right: 2px; top: 7px; height: 0; border-top: 2px solid; }
+@media (max-width: 800px) {
+  .mapview { grid-template-columns: 1fr; grid-template-rows: auto minmax(300px, 1fr) auto; }
+  .mappanel { border-left: 0; border-top: 1px solid var(--line); max-height: 40vh; }
+}

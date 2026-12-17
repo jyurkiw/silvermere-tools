@@ -678,11 +678,15 @@ impl World {
             .exits
             .iter()
             .map(|e| {
+                let slot = super::mudset::DIRECTIONS
+                    .iter()
+                    .position(|&(_, name)| name == e.dir);
                 json!({
                     "dir": e.dir,
                     "to": e.target.map(|t| self.room_link(t)),
                     "kind": e.kind,
                     "refs": e.refs.iter().map(|&r| self.ref_link(r)).collect::<Vec<_>>(),
+                    "rules": e.target.and(slot).and_then(|s| self.exit_rules(room, s)),
                 })
             })
             .collect();
@@ -769,6 +773,7 @@ impl World {
             "delay": room.delay,
             "placed": room.placed.iter().map(|&n| self.item_link(n)).collect::<Vec<_>>(),
             "lair": lair,
+            "spawns": self.spawns(room),
             "db": extra,
             "live": {
                 "monsters": here,
