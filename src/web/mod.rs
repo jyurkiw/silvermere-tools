@@ -12,6 +12,7 @@ pub mod exits;
 pub mod map;
 pub mod mudset;
 pub mod raw;
+pub mod shops;
 pub mod views;
 pub mod world;
 
@@ -205,6 +206,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/races/{n}", get(race))
         .route("/api/spells", get(spells))
         .route("/api/spells/{n}", get(spell))
+        .route("/api/shops", get(shops))
+        .route("/api/shops/{n}", get(shop))
         .route("/api/maps", get(maps))
         .route("/api/maps/{map}/rooms", get(map_rooms))
         .route("/api/rooms/{map}/{room}", get(room))
@@ -300,6 +303,14 @@ async fn spells(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn spell(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
     found(a.world().spell(n), || format!("no spell {n}"))
+}
+
+async fn shops(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().shop_list(&q))
+}
+
+async fn shop(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().shop(n), || format!("no shop {n}"))
 }
 
 async fn maps(State(a): State<Shared>) -> Response {

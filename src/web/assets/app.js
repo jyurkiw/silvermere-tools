@@ -13,11 +13,12 @@ const TABS = [
   { key: 'classes', label: 'Classes', count: 'classes' },
   { key: 'races', label: 'Races', count: 'races' },
   { key: 'spells', label: 'Spells', count: 'spells' },
+  { key: 'shops', label: 'Shops', count: 'shops' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Shops', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -220,6 +221,18 @@ LISTS.spells = {
   key: (r) => [r.id],
 };
 
+// Shops by zone: the map their rooms are on. Gang shops aren't listed.
+LISTS.shops = {
+  url: (q) => 'shops?' + new URLSearchParams([...q].filter(([k]) => ['map', 'type', 'q'].includes(k))),
+  filters: (q) => `
+    <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
+    <select data-f="map" aria-label="Zone"><option value="">Any zone</option>${(cache.get('maps') || []).map((m) => `<option value="${m.map}"${String(m.map) === q.get('map') ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')}</option>`).join('')}</select>
+    <select data-f="type" aria-label="Type">${options(meta.enums.shop_types.map((t, i) => (i === 11 ? '' : t)), q.get('type'), 'Any type')}</select>`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['type', 'Type'], ['maps', 'Map'], ['room', 'Room'], ['sells', 'Sells', 'n'], ['buys', 'Buys', 'n'], ['markup', 'Markup', 'n', 'markup_pct']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, markup_pct: r.markup + '%' })),
+};
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -230,6 +243,8 @@ async function drawList(tab, r) {
   const el = $('list');
   if (tab === 'rooms') return drawRoomList(r);
   const L = LISTS[tab];
+  // the zone filter names the maps
+  if (tab === 'shops' && !cache.get('maps')) cache.set('maps', await api('maps'));
   const url = L.url(r.q);
   const fresh = el.dataset.url !== url || el.dataset.tab !== tab;
   if (fresh) {
@@ -626,6 +641,35 @@ const DETAILS = {
       ${card('Leads here', v.linked_from.length ? v.linked_from.map((x) => `${link(x.room)} ${esc(x.dir)}`).join('<br>') : '')}
     </div>${raw(v.raw)}`;
   },
+
+  shops(v) {
+    const sub = [v.type, `#${v.id}`, v.markup ? `${v.markup}% markup` : 'no markup'].join(' · ');
+    const where = v.rooms.length
+      ? v.rooms.map((r) => `${link(r)} <a class="button" href="${href('map', [r.map, r.room])}" title="Open the map with this room in the middle">Map</a>`).join('<br>')
+      : '<span class="muted">No room has this shop.</span>';
+    const t = v.training;
+    const training = t ? dl([['Levels', `${t.min}–${t.max}`], ['Class', t.class ? link(t.class) : 'any']]) : '';
+    if (v.gang) {
+      return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+        ${card('Where', where, true)}
+        ${card('Goods', '<span class="muted">A gang shop: its shelves hold what the gang stocks. Not shown yet.</span>', true)}
+      </div>${raw(v.raw)}`;
+    }
+    const sells = table(['Item', 'Price', 'Stock', 'Restocks'], v.sells.map((x) => [link(x.item), esc(x.price ?? '?'), `${x.stock ?? '<span class="muted" title="No stock recorded">?</span>'} / ${x.max}`, esc(x.restock)]));
+    const buys = table(['Item', 'Pays', ''], v.buys.map((x) => [link(x.item), esc(x.pays ?? '?'), x.only_buys ? '<span class="chip" title="Its slot has no room on the shelf: the shop buys it and never sells it">buys only</span>' : '']));
+    const onlyBuys = v.buys.filter((x) => x.only_buys).length;
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Where', where, true)}
+      ${v.description.length ? card('Description', `<pre class="desc">${esc(v.description.join('\n'))}</pre>`, true) : ''}
+      ${card('Trains', training)}
+      ${card(`Sells (${v.sells.length})`, sells
+        ? `<p class="muted">Prices at Charm 50, with the markup. Stock ${live}.</p>${sells}`
+        : '<span class="muted">Nothing on its shelves.</span>', true)}
+      ${card(`Buys (${v.buys.length})`, buys
+        ? `<p class="muted">The shop buys only what its slots list, and pays at Charm 50.${onlyBuys ? ` ${onlyBuys} of these it never sells: their slots have no room on the shelf.` : ''}</p>${buys}`
+        : '<span class="muted">Buys nothing.</span>', true)}
+    </div>${raw(v.raw)}`;
+  },
 };
 
 // ------------------------------------------------------------------ map
@@ -713,7 +757,8 @@ function openMenu(r, x, y) {
     ${items.length ? items.join('') : '<button type="button" disabled>No exits off this map</button>'}
     <div class="sep"></div>
     <button type="button" role="menuitem" data-act="pick">Pick this room</button>
-    <button type="button" role="menuitem" data-act="rooms">Open in Rooms tab</button>`;
+    <button type="button" role="menuitem" data-act="rooms">Open in Rooms tab</button>
+    ${r.shop ? '<button type="button" role="menuitem" data-act="shop">Open shop</button>' : ''}`;
   el.hidden = false;
   // keep it inside the map
   const w = $('mapwrap');
@@ -722,6 +767,8 @@ function openMenu(r, x, y) {
   el.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => leave(r.off[+b.dataset.i])));
   el.querySelector('[data-act=pick]').addEventListener('click', () => { closeMenu(); go('map', [r.map, r.room]); });
   el.querySelector('[data-act=rooms]').addEventListener('click', () => { closeMenu(); go('rooms', [r.map, r.room]); });
+  const shop = el.querySelector('[data-act=shop]');
+  if (shop) shop.addEventListener('click', () => { closeMenu(); go('shops', [r.shop]); });
   (el.querySelector('button:not(:disabled)') || el).focus();
   hoverAt(null);
 }
@@ -782,7 +829,8 @@ async function showCard(r) {
     const s = v.spawns;
     const spawns = s ? `<h4>Monsters it makes</h4><p class="rule" style="margin:0 0 3px">${esc(s.note)}${s.max ? `; ${s.max} at most` : ''}.</p>${s.monsters.map(link).join(', ')}` : '';
     const npc = v.npc ? `<h4>Its own monster</h4>${link(v.npc)}` : '';
-    const body = section('Hidden exits', hidden) + section('Doors and locks', locks) + section('Traps', traps)
+    const shop = v.shop ? `<h4>Shop</h4>${link(v.shop)}` : '';
+    const body = shop + section('Hidden exits', hidden) + section('Doors and locks', locks) + section('Traps', traps)
       + section('Other exits that ask something', other) + spawns + npc;
     return `<h3>${esc(v.name || 'Unnamed room')}</h3><div class="muted">Map ${v.map} · Room ${v.room}${v.db && v.db.type && v.db.type !== 'Normal' ? ' · ' + esc(v.db.type) : ''}</div>
       ${body || '<p class="muted">Nothing hidden, locked or trapped, and no monsters made here.</p>'}`;
@@ -916,9 +964,11 @@ async function drawPanel(key) {
   if (el.dataset.key !== key) return;
   const onMap = (to) => `<a href="${href('map', [to.map, to.room])}">${esc(to.name)}</a> <span class="muted">${to.map}/${to.room}</span>`;
   const exits = v.exits.map((e) => `<tr><td>${esc(e.dir)}</td><td>${e.to ? onMap(e.to) : '<span class="muted">(action)</span>'}</td><td class="muted">${e.kind === 'Normal' ? '' : esc(e.kind)}</td></tr>`).join('');
-  const marks = [v.lair && 'lair', v.shop && 'shop', v.npc && 'NPC', v.spell && 'room spell'].filter(Boolean);
+  const marks = [v.lair && 'lair', v.npc && 'NPC', v.spell && 'room spell'].filter(Boolean);
+  const shop = v.shop && !v.shop.missing ? `<a class="button" href="${href('shops', [v.shop.id])}" title="What the shop sells and buys; the map stays as it is">Open shop</a>` : '';
   el.innerHTML = `<h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p>
-    <div class="actions"><a class="button" href="${href('rooms', [v.map, v.room])}" title="The room's page; the map stays as it is">Open in Rooms tab</a></div>
+    <div class="actions"><a class="button" href="${href('rooms', [v.map, v.room])}" title="The room's page; the map stays as it is">Open in Rooms tab</a> ${shop}</div>
+    ${v.shop ? `<p>Shop: ${link(v.shop)}</p>` : ''}
     ${marks.length ? chips(marks) : ''}
     <h2>Exits</h2>${exits ? `<table>${exits}</table>` : '<p class="muted">None.</p>'}
     <h2>Key</h2>${legend()}`;

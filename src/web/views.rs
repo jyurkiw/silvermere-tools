@@ -1187,6 +1187,7 @@ impl World {
             ),
             (&self.races, "race", Self::race_link),
             (&self.spells, "spell", Self::spell_link),
+            (&self.shops, "shop", Self::shop_link),
         ] {
             for r in table.iter().filter(|r| matches(r.s("name"), Some(q))) {
                 out.push(json!({"kind": kind, "hint": kind, "link": link(self, r.i("number"))}));
@@ -1228,9 +1229,11 @@ impl World {
                 "orphan_monsters": self.monsters.len() - self.xref.monsters_used.len(),
                 "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
                 "orphan_spells": self.spells.len() - self.xref.spells_used.len(),
+                "shops": self.shops.iter().filter(|s| s.i("shop_type") != SHOP_GANG).count(),
             },
             "enums": {
                 "item_types": CATEGORIES,
+                "shop_types": silvermere_types::names::SHOP_TYPES,
                 "worn": WORN_LOCATIONS,
                 "weapon_types": WEAPON_TYPES,
                 "schools": MAGERY_TYPES,
