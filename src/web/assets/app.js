@@ -578,7 +578,10 @@ const DETAILS = {
   },
 
   rooms(v) {
-    const exits = table(['Exit', 'To', 'How'], v.exits.map((e) => [esc(e.dir), e.to ? link(e.to) : '<span class="muted">(action)</span>', esc(e.kind) + (e.refs.length ? ' → ' + links(e.refs) : '')]));
+    const rules = (r) => (r ? `<div class="muted">${esc(r.type)}, ${esc(r.state)} ${live}${r.links.map((l) => ` · ${esc(l.label)}: ${link(l.link)}`).join('')}<br>${r.rules.map(esc).join('<br>')}</div>` : '');
+    const exits = table(['Exit', 'To', 'How'], v.exits.map((e) => [esc(e.dir), e.to ? link(e.to) : '<span class="muted">(action)</span>', esc(e.kind) + (e.refs.length ? ' → ' + links(e.refs) : '') + rules(e.rules)]));
+    const s = v.spawns;
+    const spawns = s ? `<p class="muted">${esc(s.note)}${s.max ? `; ${s.max} at most` : ''}.</p>${links(s.monsters)}` : '';
     const g = v.lair && v.lair.group;
     const lair = v.lair ? dl([
       ['Most at once', num(v.lair.max)],
@@ -616,6 +619,7 @@ const DETAILS = {
       ${card('Description', v.description.length ? `<pre class="desc">${esc(v.description.join('\n'))}</pre>` : '<span class="muted">No description.</span>', true)}
       ${card('Exits', exits || '<span class="muted">No exits.</span>', true)}
       ${card('Lair', lair)}
+      ${v.lair ? '' : card('Monsters it makes', spawns)}
       ${card('Here', specials)}
       ${card('Placed items', v.placed.length ? links(v.placed) : '')}
       ${card('Now', here ? here.replace('<dl>', `<dl><dt></dt><dd>${live}</dd>`) : '')}
@@ -661,20 +665,128 @@ function initMap() {
   MAP.zoom = d3.zoom().scaleExtent([0.15, 6]).on('zoom', (e) => { MAP.t = e.transform; drawCanvas(); });
   d3.select(canvas).call(MAP.zoom).on('dblclick.zoom', null);
   new ResizeObserver(() => { if (sizeCanvas()) drawCanvas(); }).observe($('mapwrap'));
-  // d3's zoom swallows the click that ends a drag, so a click here is a pick.
+  // d3's zoom swallows the click that ends a drag, so a click here is a pick. Its filter
+  // leaves ctrl-clicks and right-clicks alone: those leave the map by the room's exits.
   canvas.addEventListener('click', (e) => {
+    closeMenu();
     const r = roomAt(e);
-    if (r) go('map', [r.map, r.room]);
-  });
-  canvas.addEventListener('mousemove', (e) => {
-    const r = roomAt(e), tip = $('maptip');
-    tip.hidden = !r;
     if (!r) return;
-    tip.textContent = `${r.name} · ${keyOf(r)}`;
-    tip.style.left = e.offsetX + 14 + 'px';
-    tip.style.top = e.offsetY + 12 + 'px';
+    if (e.ctrlKey || e.metaKey) {
+      if (r.off.length === 1) leave(r.off[0]);
+      else openMenu(r, e.offsetX, e.offsetY);
+      return;
+    }
+    go('map', [r.map, r.room]);
   });
-  canvas.addEventListener('mouseleave', () => { $('maptip').hidden = true; });
+  canvas.addEventListener('contextmenu', (e) => {
+    const r = roomAt(e);
+    if (!r) return closeMenu();
+    e.preventDefault();
+    openMenu(r, e.offsetX, e.offsetY);
+  });
+  canvas.addEventListener('mousemove', (e) => hoverAt(roomAt(e)));
+  canvas.addEventListener('mouseleave', () => hoverAt(null));
+  const card = $('maphover');
+  card.addEventListener('mouseenter', () => { clearTimeout(HOVER.timer); HOVER.inCard = true; });
+  card.addEventListener('mouseleave', () => { HOVER.inCard = false; hoverAt(null); });
+  document.addEventListener('mousedown', (e) => { if (!$('mapmenu').contains(e.target)) closeMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+}
+
+// ----- leaving the map by an exit: the context menu and ctrl-click
+
+const ARROW = { north: '↑', south: '↓', east: '→', west: '←', northeast: '↗', northwest: '↖', southeast: '↘', southwest: '↙', up: '⤒', down: '⤓' };
+
+function leave(x) {
+  closeMenu();
+  go('map', [x.map, x.room]);
+}
+
+function openMenu(r, x, y) {
+  const el = $('mapmenu');
+  const items = r.off.map((o, i) => {
+    const where = o.map === r.map ? `room ${o.room}` : `map ${o.map}, room ${o.room}`;
+    const what = o.dir === 'up' || o.dir === 'down' ? `Go ${o.dir}` : o.map !== r.map ? `Go to map ${o.map}` : `Go ${o.dir}`;
+    return `<button type="button" role="menuitem" data-i="${i}">${ARROW[o.dir] || ''} ${what}: ${esc(o.name || 'an unnamed room')} <span class="muted">(${where})</span></button>`;
+  });
+  el.innerHTML = `<div class="head">${esc(r.name || 'Unnamed room')} · ${keyOf(r)}</div>
+    ${items.length ? items.join('') : '<button type="button" disabled>No exits off this map</button>'}
+    <div class="sep"></div>
+    <button type="button" role="menuitem" data-act="pick">Pick this room</button>
+    <button type="button" role="menuitem" data-act="rooms">Open in Rooms tab</button>`;
+  el.hidden = false;
+  // keep it inside the map
+  const w = $('mapwrap');
+  el.style.left = Math.min(x, w.clientWidth - el.offsetWidth - 4) + 'px';
+  el.style.top = Math.min(y, w.clientHeight - el.offsetHeight - 4) + 'px';
+  el.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => leave(r.off[+b.dataset.i])));
+  el.querySelector('[data-act=pick]').addEventListener('click', () => { closeMenu(); go('map', [r.map, r.room]); });
+  el.querySelector('[data-act=rooms]').addEventListener('click', () => { closeMenu(); go('rooms', [r.map, r.room]); });
+  (el.querySelector('button:not(:disabled)') || el).focus();
+  hoverAt(null);
+}
+
+function closeMenu() {
+  $('mapmenu').hidden = true;
+}
+
+// ----- the hover card: what a room hides, what guards its exits and what it makes
+
+const HOVER = { key: null, timer: null, inCard: false };
+
+// Shows the card for room `r` after the pointer rests on it a moment (so sweeping across the
+// map to the card doesn't change it); hides it a moment after the pointer leaves room and card.
+function hoverAt(r) {
+  const key = r ? keyOf(r) : null;
+  if (key === HOVER.key) return clearTimeout(HOVER.timer);
+  clearTimeout(HOVER.timer);
+  if (!r) {
+    HOVER.timer = setTimeout(() => {
+      if (HOVER.inCard) return;
+      HOVER.key = null;
+      $('maphover').hidden = true;
+    }, 350);
+    return;
+  }
+  if (!$('mapmenu').hidden) return;
+  HOVER.timer = setTimeout(() => showCard(r), 250);
+}
+
+async function showCard(r) {
+  const key = keyOf(r), el = $('maphover');
+  HOVER.key = key;
+  const url = 'rooms/' + key;
+  let v = cache.get(url);
+  if (!v) {
+    try { v = await api(url); } catch (e) { return; }
+    cache.set(url, v);
+  }
+  if (HOVER.key !== key) return;
+  el.innerHTML = cardHtml(v);
+  el.hidden = false;
+  // level with the room, kept inside the map
+  const [, y] = screenOf(r.x, r.y), h = $('mapwrap').clientHeight;
+  el.style.top = Math.max(10, Math.min(y - 30, h - el.offsetHeight - 10)) + 'px';
+
+  function cardHtml(v) {
+    const to = (e) => (e.to ? `${link(e.to)}` : '<span class="muted">(action)</span>');
+    const rules = (e) => e.rules
+      ? ` <span class="muted">· ${esc(e.rules.state)}</span>${e.rules.links.map((l) => ` · ${esc(l.label)}: ${link(l.link)}`).join('')}<ul>${e.rules.rules.map((x) => `<li class="rule">${esc(x)}</li>`).join('')}</ul>`
+      : '';
+    const exit = (e) => `<li><b>${esc(e.dir)}</b> → ${to(e)}${e.rules ? '' : ` <span class="muted">${esc(e.kind)}</span>`}${rules(e)}</li>`;
+    const by = (g) => v.exits.filter((e) => e.rules && e.rules.group === g);
+    const hidden = by('hidden'), locks = by('lock'), traps = by('trap');
+    // the rest that asks something of the player: actions, words, items, tolls, gates by class…
+    const other = v.exits.filter((e) => !e.rules && e.kind !== 'Normal');
+    const section = (title, list) => (list.length ? `<h4>${title}</h4><ul>${list.map(exit).join('')}</ul>` : '');
+    const s = v.spawns;
+    const spawns = s ? `<h4>Monsters it makes</h4><p class="rule" style="margin:0 0 3px">${esc(s.note)}${s.max ? `; ${s.max} at most` : ''}.</p>${s.monsters.map(link).join(', ')}` : '';
+    const npc = v.npc ? `<h4>Its own monster</h4>${link(v.npc)}` : '';
+    const body = section('Hidden exits', hidden) + section('Doors and locks', locks) + section('Traps', traps)
+      + section('Other exits that ask something', other) + spawns + npc;
+    return `<h3>${esc(v.name || 'Unnamed room')}</h3><div class="muted">Map ${v.map} · Room ${v.room}${v.db && v.db.type && v.db.type !== 'Normal' ? ' · ' + esc(v.db.type) : ''}</div>
+      ${body || '<p class="muted">Nothing hidden, locked or trapped, and no monsters made here.</p>'}`;
+  }
 }
 
 // Fits the canvas to its box; true when the size changed.
@@ -1033,6 +1145,13 @@ function render() {
   drawTabs(tab);
   $('main').hidden = tab === 'map';
   $('mapview').hidden = tab !== 'map';
+  if (tab !== 'map' && MAP.zoom) {
+    closeMenu();
+    clearTimeout(HOVER.timer);
+    HOVER.key = null;
+    HOVER.inCard = false;
+    $('maphover').hidden = true;
+  }
   if (tab === 'map') return drawMap(r, from !== 'map');
   drawList(tab, r);
   drawDetail(tab, r);

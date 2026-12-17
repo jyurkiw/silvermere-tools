@@ -699,7 +699,21 @@ fn layout_view(w: &World, g: &Graph, origin: Key) -> Value {
             let r = &w.rooms[*w.room_ix.get(&k)?];
             let c = l.pos[&k];
             let has = |d: Dir| g.exit(k, d).is_some();
+            // the exits that leave what's drawn: up, down, onto another map, or to a room this
+            // layout couldn't take in
+            let off: Vec<Value> = r
+                .exits
+                .iter()
+                .filter_map(|e| {
+                    let to = e.target?;
+                    let dir = Dir::named(e.dir)?;
+                    let away = dir.offset().is_none() || to.0 != k.0 || !l.pos.contains_key(&to);
+                    let name = &w.rooms[*w.room_ix.get(&to)?].name;
+                    away.then(|| json!({"dir": e.dir, "map": to.0, "room": to.1, "name": name}))
+                })
+                .collect();
             Some(json!({
+                "off": off,
                 "map": k.0,
                 "room": k.1,
                 "x": c.0,

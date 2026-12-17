@@ -287,6 +287,98 @@ async fn rooms_from_a_set_hide_the_mods() {
 }
 
 #[tokio::test]
+async fn a_room_shows_what_guards_its_exits_and_what_it_makes() {
+    let w = armoury().await;
+    // a guard post: random mercenaries; east a door, south a trap, west a hidden way, up the
+    // camp
+    w.insert(
+        "rooms",
+        &[
+            ("map", V::I(1)),
+            ("room", V::I(4)),
+            ("name", V::T("Guard Post")),
+            ("genmonster", V::I(20)),
+        ],
+    )
+    .await;
+    let post = w
+        .int("SELECT id FROM rooms WHERE map = 1 AND room = 4")
+        .await;
+    for (slot, target, ty, par1, par2) in [
+        (2, 1, 7, 2, -20), // Door, locked, bonus -20
+        (1, 2, 9, 30, 0),  // Trap, 30 damage, armed
+        (3, 3, 6, 2, -2),  // Hidden, needs searching, 2 blocks in any order
+        (8, 2, 0, 0, 0),   // up
+    ] {
+        w.insert(
+            "room_exits",
+            &[
+                ("room_id", V::I(post)),
+                ("slot", V::I(slot)),
+                ("direction", V::I(slot)),
+                ("target", V::I(target)),
+                ("exit_type", V::I(ty)),
+                ("par1", V::I(par1)),
+                ("par2", V::I(par2)),
+            ],
+        )
+        .await;
+    }
+    let c = Client::new(&w, None).await;
+    let room = c.get("/api/rooms/1/4").await;
+    let exit = |dir: &str| {
+        room["exits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["dir"] == dir)
+            .unwrap()["rules"]
+            .clone()
+    };
+    let door = exit("east");
+    assert_eq!(door["group"], "lock");
+    assert_eq!(door["state"], "locked");
+    assert_eq!(door["rules"][0], "Pick the lock: d100 under Picklocks − 20");
+    assert_eq!(door["rules"][1], "Bash: d100 under Strength − 20");
+    let trap = exit("south");
+    assert_eq!(trap["group"], "trap");
+    assert_eq!(trap["state"], "armed");
+    assert_eq!(trap["rules"][0], "Springs for 15–30 damage");
+    let hidden = exit("west");
+    assert_eq!(hidden["group"], "hidden");
+    assert_eq!(
+        hidden["rules"][1],
+        "Blocked: 2 actions to open, in any order"
+    );
+    assert!(exit("up").is_null(), "a plain exit has no rules");
+    assert_eq!(room["spawns"]["how"], "random");
+    assert_eq!(room["spawns"]["monsters"][0]["name"], "mercenary");
+    assert!(
+        c.get("/api/rooms/1/3").await["spawns"].is_null(),
+        "a room with no spawn fields makes nothing"
+    );
+    // on the map, up leaves the floor
+    let map = c.get("/api/map/1/4").await;
+    let here = map["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["room"] == 4)
+        .unwrap()
+        .clone();
+    let off = here["off"].as_array().unwrap();
+    assert_eq!(off.len(), 1);
+    assert_eq!(
+        (
+            off[0]["dir"].clone(),
+            off[0]["room"].clone(),
+            off[0]["name"].clone()
+        ),
+        (json!("up"), json!(2), json!("Mercenary Camp"))
+    );
+}
+
+#[tokio::test]
 async fn the_map_lays_rooms_out_north_up() {
     let w = armoury().await;
     let c = Client::new(&w, None).await;

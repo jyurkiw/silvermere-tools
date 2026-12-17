@@ -8,6 +8,7 @@
 //! The design is `designs/web-frontend-design.md`.
 
 pub mod ansi;
+pub mod exits;
 pub mod map;
 pub mod mudset;
 pub mod raw;
