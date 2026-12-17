@@ -144,12 +144,18 @@ impl World {
     pub fn item_list(&self, q: &HashMap<String, String>) -> Value {
         let ty = q.get("type").and_then(|t| t.parse::<i64>().ok());
         let worn = q.get("worn").and_then(|t| t.parse::<i64>().ok());
+        // The weapon type, for weapons only.
+        let wpn = q
+            .get("wpn")
+            .and_then(|t| t.parse::<i64>().ok())
+            .filter(|_| ty == Some(ITEM_WEAPON));
         let limited = q.get("limited").is_some_and(|v| v == "1");
         let rows: Vec<Value> = self
             .items
             .iter()
             .filter(|r| ty.is_none_or(|t| r.i("item_type") == t))
             .filter(|r| worn.is_none_or(|w| r.i("worn") == w))
+            .filter(|r| wpn.is_none_or(|w| r.i("wpntype") == w))
             .filter(|r| !limited || r.i("limit_copies") > 0)
             .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
             .map(|r| {
@@ -161,6 +167,7 @@ impl World {
                     "worn": (r.i("worn") != 0).then(|| named(WORN_LOCATIONS, r.i("worn"))),
                     "dmg": weapon.then(|| format!("{}-{}", r.i("mindmg"), r.i("maxdmg"))),
                     "speed": weapon.then(|| r.i("speed")),
+                    "wpn": weapon.then(|| named(WEAPON_TYPES, r.i("wpntype"))),
                     "ac": r.i("ac"),
                     "dr": r.i("dr"),
                     "weight": r.i("weight"),
@@ -774,6 +781,7 @@ impl World {
             "enums": {
                 "item_types": CATEGORIES,
                 "worn": WORN_LOCATIONS,
+                "weapon_types": WEAPON_TYPES,
                 "monster_types": MONSTER_TYPES,
                 "alignments": ALIGNMENTS,
             },

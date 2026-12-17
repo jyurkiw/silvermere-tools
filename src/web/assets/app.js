@@ -138,15 +138,17 @@ function options(names, selected, all) {
 
 const LISTS = {
   items: {
-    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'limited', 'q'].includes(k))),
+    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'q'].includes(k))),
     filters: (q) => `
       <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
       <select data-f="type" aria-label="Type">${options(meta.enums.item_types, q.get('type'), 'Any type')}</select>
-      <select data-f="worn" aria-label="Worn">${options(uniqueWorn(), q.get('worn'), 'Anywhere')}</select>
+      ${q.get('type') === '1'
+        ? `<select data-f="wpn" aria-label="Weapon type">${options(meta.enums.weapon_types, q.get('wpn'), 'Any weapon type')}</select>`
+        : `<select data-f="worn" aria-label="Worn">${options(uniqueWorn(), q.get('worn'), 'Anywhere')}</select>`}
       <label><input type="checkbox" data-f="limited" ${q.get('limited') === '1' ? 'checked' : ''}> limited</label>`,
     cols: (q) => {
       const base = [['id', '#', 'n'], ['name', 'Name']];
-      if (q.get('type') === '1') return [...base, ['dmg', 'Damage'], ['speed', 'Speed', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
+      if (q.get('type') === '1') return [...base, ['wpn', 'Type'], ['dmg', 'Damage'], ['speed', 'Speed', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       if (q.get('type') === '0') return [...base, ['worn', 'Worn'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       return [...base, ['type', 'Type'], ['worn', 'Worn'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
     },
@@ -245,6 +247,8 @@ function bindFilters(el, tab, r) {
       const f = input.dataset.f;
       const v = input.type === 'checkbox' ? (input.checked ? '1' : '') : input.value;
       if (tab === 'rooms' && f === 'map') return go('rooms', v ? [v] : []);
+      // A new item type: the worn and weapon type filters belong to the old one.
+      if (tab === 'items' && f === 'type') { q.delete('worn'); q.delete('wpn'); }
       if (v) q.set(f, v); else q.delete(f);
       go(tab, route().parts, q);
     };

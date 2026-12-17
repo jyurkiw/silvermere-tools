@@ -21,6 +21,7 @@ async fn armoury() -> World {
             ("number", V::I(64)),
             ("name", V::T("longsword")),
             ("item_type", V::I(1)),
+            ("wpntype", V::I(2)),
             ("mindmg", V::I(3)),
             ("maxdmg", V::I(12)),
             ("cost", V::I(12)),
@@ -163,6 +164,12 @@ async fn an_item_shows_where_to_get_it() {
     assert_eq!(list[0]["name"], "longsword");
     assert_eq!(list[0]["dmg"], "3-12");
     assert_eq!(c.get("/api/items?type=0").await, json!([]));
+    // weapon type: 2 is 1-Handed Sharp
+    assert_eq!(list[0]["wpn"], "1-Handed Sharp");
+    assert_eq!(c.get("/api/items?type=1&wpn=2").await[0]["id"], 64);
+    assert_eq!(c.get("/api/items?type=1&wpn=0").await, json!([]));
+    // ignored for anything but weapons
+    assert_eq!(c.get("/api/items?wpn=0").await[0]["id"], 64);
 
     let item = c.get("/api/items/64").await;
     assert_eq!(item["weapon"]["min"], 3);
