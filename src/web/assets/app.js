@@ -2,12 +2,14 @@
 //
 // Routes live in the hash: #/items, #/items/123?type=1&q=sword, #/monsters/5, #/rooms,
 // #/rooms/1, #/rooms/1/14. The list keeps its filters in the query; the detail is the path.
+// The map is #/map/1 (map 1 around its best-connected room) or #/map/1/14 (room 1/14 picked).
 'use strict';
 
 const TABS = [
   { key: 'items', label: 'Items', count: 'items' },
   { key: 'monsters', label: 'Monsters', count: 'monsters' },
   { key: 'rooms', label: 'Rooms', count: 'rooms' },
+  { key: 'map', label: 'Map' },
   { key: 'classes', label: 'Classes', count: 'classes' },
   { key: 'races', label: 'Races', count: 'races' },
   { key: 'spells', label: 'Spells', count: 'spells' },
@@ -106,7 +108,12 @@ function table(cols, rows) {
 function drawTabs(tab) {
   const c = meta ? meta.counts : {};
   $('tabs').innerHTML =
-    TABS.map((t) => `<a href="${href(t.key)}" class="${t.key === tab ? 'on' : ''}">${t.label}<i>${num(c[t.count])}</i></a>`).join('') +
+    TABS.map((t) => {
+      // The Map tab goes back to where the map was left.
+      const to = t.key === 'map' && MAP.sel ? href('map', MAP.sel.split('/')) : href(t.key);
+      const n = t.count ? `<i>${num(c[t.count])}</i>` : '';
+      return `<a href="${to}" class="${t.key === tab ? 'on' : ''}">${t.label}${n}</a>`;
+    }).join('') +
     LATER.map((l) => `<span title="Not built yet">${l}</span>`).join('');
 }
 
@@ -129,6 +136,10 @@ async function reload() {
   try {
     meta = await api('reload', { method: 'POST' });
     cache.clear();
+    // the layouts may differ now: lay the map out again, still on the room picked
+    MAP.data = null;
+    MAP.origin = null;
+    MAP.byKey = new Map();
     drawMeta();
     render();
   } catch (e) {
@@ -600,7 +611,8 @@ const DETAILS = {
       ['Coins', l.coins && l.coins !== '0c' ? esc(l.coins) : null],
       ['Hidden coins', l.hidden_coins && l.hidden_coins !== '0c' ? esc(l.hidden_coins) : null],
     ]);
-    return `<h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p><div class="cards">
+    return `<a class="button onmap" href="${href('map', [v.map, v.room])}" title="Open the map with this room in the middle">Show on map</a>
+    <h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p><div class="cards">
       ${card('Description', v.description.length ? `<pre class="desc">${esc(v.description.join('\n'))}</pre>` : '<span class="muted">No description.</span>', true)}
       ${card('Exits', exits || '<span class="muted">No exits.</span>', true)}
       ${card('Lair', lair)}
@@ -611,6 +623,358 @@ const DETAILS = {
     </div>${raw(v.raw)}`;
   },
 };
+
+// ------------------------------------------------------------------ map
+//
+// The server lays the rooms out (MudPlay's layout, src/web/map.rs): each room a cell, north
+// up, one floor at a time. This draws them on a canvas as MudPlay's map does, with d3's zoom
+// for dragging and zooming. A room's centre is at (x, y) × TILE in map space.
+
+const TILE = 24;
+const DETAIL_PX = 8; // below this many pixels a cell, arrowheads and spell bars are left out
+const C = {
+  bg: '#0E0E0E', tile: '#1E1E1E', tileEdge: '#2A2A2A',
+  room: ['#9B9B9B', '#D0D0D0'], lair: ['#8E4F7B', '#B36F9C'], shop: ['#4A7791', '#6A9CB6'],
+  spell: ['#6428A0', '#9C70CC'], up: ['#00C800', '#00A000'], down: ['#DCDC00', '#B4B400'],
+  both: ['#FFB432', '#FFD250'], picked: ['#E0A000', '#FFD24D'], badgeEdge: '#141414',
+  exit: '#C0C0C0', bridge: '#8A8A8A', trap: '#DC3C3C', action: '#8B008B', hidden: '#008B8B', wall: '#9C70CC',
+  ring: '#FFD24D', dot: '#FFE03A', dotEdge: '#3A1F00',
+};
+const STEP = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0], NE: [1, -1], NW: [-1, -1], SE: [1, 1], SW: [-1, 1] };
+
+// The map tab's state, kept while other tabs are shown so it comes back as it was left.
+const MAP = {
+  data: null,   // the layout shown
+  origin: null, // the room it was laid out from, '1/1'
+  sel: null,    // the room picked, '1/14'
+  at: new Map(), byKey: new Map(),
+  zoom: null, t: null, w: 0, h: 0, dpr: 1,
+  show: { lair: true, shop: true, spell: true },
+  pending: null,
+};
+const keyOf = (r) => `${r.map}/${r.room}`;
+
+function initMap() {
+  if (MAP.zoom) return;
+  const canvas = $('map');
+  MAP.t = d3.zoomIdentity;
+  MAP.zoom = d3.zoom().scaleExtent([0.15, 6]).on('zoom', (e) => { MAP.t = e.transform; drawCanvas(); });
+  d3.select(canvas).call(MAP.zoom).on('dblclick.zoom', null);
+  new ResizeObserver(() => { if (sizeCanvas()) drawCanvas(); }).observe($('mapwrap'));
+  // d3's zoom swallows the click that ends a drag, so a click here is a pick.
+  canvas.addEventListener('click', (e) => {
+    const r = roomAt(e);
+    if (r) go('map', [r.map, r.room]);
+  });
+  canvas.addEventListener('mousemove', (e) => {
+    const r = roomAt(e), tip = $('maptip');
+    tip.hidden = !r;
+    if (!r) return;
+    tip.textContent = `${r.name} · ${keyOf(r)}`;
+    tip.style.left = e.offsetX + 14 + 'px';
+    tip.style.top = e.offsetY + 12 + 'px';
+  });
+  canvas.addEventListener('mouseleave', () => { $('maptip').hidden = true; });
+}
+
+// Fits the canvas to its box; true when the size changed.
+function sizeCanvas() {
+  const wrap = $('mapwrap'), canvas = $('map');
+  const w = wrap.clientWidth, h = wrap.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (w === MAP.w && h === MAP.h && dpr === MAP.dpr) return false;
+  Object.assign(MAP, { w, h, dpr });
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  return true;
+}
+
+function setLayout(v) {
+  MAP.data = v;
+  MAP.origin = keyOf(v.origin);
+  MAP.at = new Map(v.rooms.map((r) => [`${r.x},${r.y}`, r]));
+  MAP.byKey = new Map(v.rooms.map((r) => [keyOf(r), r]));
+}
+
+function roomAt(e) {
+  if (!MAP.data) return null;
+  const [x, y] = MAP.t.invert([e.offsetX, e.offsetY]);
+  return MAP.at.get(`${Math.round(x / TILE)},${Math.round(y / TILE)}`) || null;
+}
+
+const screenOf = (x, y) => [MAP.t.x + x * TILE * MAP.t.k, MAP.t.y + y * TILE * MAP.t.k];
+
+function onScreen(key) {
+  const r = MAP.byKey.get(key);
+  if (!r) return false;
+  const [x, y] = screenOf(r.x, r.y), m = TILE * MAP.t.k;
+  return x > m && y > m && x < MAP.w - m && y < MAP.h - m;
+}
+
+function centre(key, smooth) {
+  const r = MAP.byKey.get(key);
+  if (!r) return drawCanvas();
+  const k = MAP.t.k;
+  const t = d3.zoomIdentity.translate(MAP.w / 2 - r.x * TILE * k, MAP.h / 2 - r.y * TILE * k).scale(k);
+  const sel = d3.select($('map'));
+  if (smooth) sel.transition().duration(350).call(MAP.zoom.transform, t);
+  else sel.call(MAP.zoom.transform, t);
+}
+
+async function drawMap(r, entering) {
+  initMap();
+  sizeCanvas();
+  drawMapTools(r.parts[0]);
+  const [m, room] = r.parts;
+  if (m == null) {
+    if (MAP.sel) {
+      history.replaceState(null, '', href('map', MAP.sel.split('/')));
+      return drawMap({ ...r, parts: MAP.sel.split('/') }, entering);
+    }
+    MAP.data = null;
+    drawCanvas();
+    $('mappanel').innerHTML = '<p class="empty">Pick a map above, or open a room and press <b>Show on map</b>.</p>';
+    return;
+  }
+  const want = room == null ? null : `${m}/${room}`;
+  // A room of the layout shown needs nothing from the server.
+  if (want && MAP.byKey.has(want)) return pick(want, entering, false);
+  const url = room == null ? `map/${m}` : `map/${m}/${room}`;
+  MAP.pending = url;
+  let v = cache.get(url);
+  if (!v) {
+    try {
+      v = await api(url);
+    } catch (e) {
+      $('mappanel').innerHTML = `<p class="error">${esc(e.message)}</p>`;
+      return;
+    }
+    cache.set(url, v);
+  }
+  if (MAP.pending !== url) return;
+  const key = keyOf(v.focus);
+  if (room == null) history.replaceState(null, '', href('map', key.split('/')));
+  setLayout(v);
+  pick(key, true, true);
+}
+
+// Picks a room of the layout shown. The view moves to it when it was laid out anew, when
+// the map was opened on another room than the one it was left on, or when it's off screen.
+function pick(key, entering, fresh) {
+  const was = MAP.sel;
+  MAP.sel = key;
+  drawTabs('map');
+  drawMapTools(key.split('/')[0]);
+  if (fresh) centre(key, false);
+  else if ((entering && was !== key) || !onScreen(key)) centre(key, true);
+  else drawCanvas();
+  drawPanel(key);
+}
+
+function drawMapTools(map) {
+  const el = $('maptools');
+  const maps = cache.get('maps');
+  if (!maps) {
+    api('maps').then((m) => { cache.set('maps', m); drawMapTools(map); }).catch(() => {});
+  }
+  const d = MAP.data;
+  const status = d
+    ? `${num(d.rooms.length)} rooms on this floor · laid out from ${esc(MAP.origin)}${d.stubs ? ` · ${num(d.stubs)} exits don't lie flat` : ''}`
+    : '';
+  const box = (k, label) => `<label><input type="checkbox" data-show="${k}"${MAP.show[k] ? ' checked' : ''}> ${label}</label>`;
+  el.innerHTML = `<select id="mappick" aria-label="Map"><option value="">Pick a map…</option>${(maps || []).map((m) =>
+      `<option value="${m.map}"${String(m.map) === String(map) ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
+    ${box('lair', 'Lairs')} ${box('shop', 'Shops')} ${box('spell', 'Room spells')}
+    <span class="count">${status}</span>`;
+  $('mappick').addEventListener('change', (e) => { if (e.target.value) go('map', [e.target.value]); });
+  el.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('change', () => {
+    MAP.show[b.dataset.show] = b.checked;
+    drawCanvas();
+  }));
+}
+
+async function drawPanel(key) {
+  const el = $('mappanel');
+  el.dataset.key = key;
+  const url = 'rooms/' + key;
+  let v = cache.get(url);
+  if (!v) {
+    try { v = await api(url); } catch (e) { el.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    cache.set(url, v);
+  }
+  if (el.dataset.key !== key) return;
+  const onMap = (to) => `<a href="${href('map', [to.map, to.room])}">${esc(to.name)}</a> <span class="muted">${to.map}/${to.room}</span>`;
+  const exits = v.exits.map((e) => `<tr><td>${esc(e.dir)}</td><td>${e.to ? onMap(e.to) : '<span class="muted">(action)</span>'}</td><td class="muted">${e.kind === 'Normal' ? '' : esc(e.kind)}</td></tr>`).join('');
+  const marks = [v.lair && 'lair', v.shop && 'shop', v.npc && 'NPC', v.spell && 'room spell'].filter(Boolean);
+  el.innerHTML = `<h1>${esc(v.name)}</h1><p class="sub">Map ${v.map}, room ${v.room}</p>
+    <div class="actions"><a class="button" href="${href('rooms', [v.map, v.room])}" title="The room's page; the map stays as it is">Open in Rooms tab</a></div>
+    ${marks.length ? chips(marks) : ''}
+    <h2>Exits</h2>${exits ? `<table>${exits}</table>` : '<p class="muted">None.</p>'}
+    <h2>Key</h2>${legend()}`;
+}
+
+function legend() {
+  const node = ([fill, edge]) => `<i><b style="background:${fill};border-color:${edge}"></b></i>`;
+  const line = (c, style = 'solid') => `<i><s style="border-top-color:${c};border-top-style:${style}"></s></i>`;
+  return `<div class="legend">
+    ${node(C.room)}<span>Room</span>${node(C.picked)}<span>Picked</span>
+    ${node(C.lair)}<span>Lair</span>${node(C.shop)}<span>Shop</span>${node(C.spell)}<span>Room spell</span>
+    ${node(C.up)}<span>Stairs up</span>${node(C.down)}<span>Stairs down</span>${node(C.both)}<span>Up and down</span>
+    ${line(C.exit)}<span>Exit</span>${line(C.trap)}<span>Trapped (on the trapped room's half)</span>
+    ${line(C.action)}<span>Needs a command or an action</span>${line(C.hidden)}<span>Hidden: search for it</span>
+    ${line(C.bridge, 'dashed')}<span>Joined, but the rooms can't sit side by side</span>
+    ${line(C.wall)}<span>Bar across: a spell fires on the way through</span>
+  </div><p class="muted">An arrowhead marks a one-way exit. A short stub leads to a room this floor's layout couldn't place. Up and down go to another floor: pick them from the exits.</p>`;
+}
+
+function drawCanvas() {
+  const canvas = $('map'), ctx = canvas.getContext('2d');
+  ctx.setTransform(MAP.dpr, 0, 0, MAP.dpr, 0, 0);
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, MAP.w, MAP.h);
+  const d = MAP.data;
+  if (!d) return;
+  const tp = TILE * MAP.t.k, half = tp / 2, details = tp >= DETAIL_PX;
+  const seen = (x, y) => x > -tp * 5 && y > -tp * 5 && x < MAP.w + tp * 5 && y < MAP.h + tp * 5;
+  if (details) {
+    ctx.fillStyle = C.tile;
+    ctx.strokeStyle = C.tileEdge;
+    ctx.lineWidth = 1;
+    for (const r of d.rooms) {
+      const [x, y] = screenOf(r.x, r.y);
+      if (!seen(x, y)) continue;
+      ctx.fillRect(x - half, y - half, tp, tp);
+      ctx.strokeRect(x - half + 0.5, y - half + 0.5, tp - 1, tp - 1);
+    }
+  }
+  for (const l of d.links) {
+    const a = screenOf(...l.a), b = screenOf(...l.b);
+    if (!seen(...a) && !seen(...b)) continue;
+    drawLink(ctx, l, a, b, tp, details);
+  }
+  let picked = null;
+  for (const r of d.rooms) {
+    const [x, y] = screenOf(r.x, r.y);
+    if (!seen(x, y)) continue;
+    if (keyOf(r) === MAP.sel) picked = [r, x, y];
+    else drawNode(ctx, r, x, y, tp, false);
+  }
+  if (picked) drawNode(ctx, ...picked, tp, true);
+}
+
+function stroke(ctx, colour, width, dash, a, b) {
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = width;
+  ctx.setLineDash(dash);
+  ctx.lineCap = dash.length ? 'round' : 'butt';
+  ctx.beginPath();
+  ctx.moveTo(...a);
+  ctx.lineTo(...b);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+// One exit line, coloured as MudPlay colours it: trap over action over hidden over plain;
+// a one-way trap reddens only the trapped room's half.
+function drawLink(ctx, l, a, b, tp, details) {
+  const trap = l.trap_a || l.trap_b;
+  const base = l.action ? C.action : l.hidden ? C.hidden : C.exit;
+  if (l.kind === 'stub') {
+    const [sx, sy] = STEP[l.dir];
+    const end = [a[0] + sx * tp / 2, a[1] + sy * tp / 2];
+    const c = trap ? C.trap : base;
+    stroke(ctx, c, trap ? 3 : 2, [], a, end);
+    if (!details) return;
+    if (l.one_way) arrow(ctx, c, a, end, tp, 1.3, 0);
+    if (l.spell) wall(ctx, end, l.dir, tp);
+    return;
+  }
+  const bridge = l.kind === 'bridge';
+  const plain = bridge && base === C.exit ? C.bridge : base;
+  const width = (t) => (bridge ? 1.5 : t ? 3 : 2);
+  const dash = bridge ? [4, 3] : [];
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  if (l.trap_a === l.trap_b) stroke(ctx, l.trap_a ? C.trap : plain, width(l.trap_a), dash, a, b);
+  else {
+    stroke(ctx, l.trap_a ? C.trap : plain, width(l.trap_a), dash, a, mid);
+    stroke(ctx, l.trap_b ? C.trap : plain, width(l.trap_b), dash, mid, b);
+  }
+  if (!details) return;
+  if (l.one_way) arrow(ctx, trap ? C.trap : plain, a, b, tp);
+  if (l.spell) wall(ctx, mid, l.dir, tp);
+}
+
+// A filled arrowhead short of `to`, pointing from → to.
+function arrow(ctx, colour, from, to, tp, scale = 1, tipBack) {
+  let dx = to[0] - from[0], dy = to[1] - from[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-3) return;
+  dx /= len; dy /= len;
+  const head = Math.min(Math.max(tp * 0.2, 4), 10) * scale;
+  const back = tipBack ?? Math.max(tp * 0.3, head + 2);
+  const tip = [to[0] - dx * back, to[1] - dy * back];
+  const px = -dy, py = dx;
+  ctx.fillStyle = colour;
+  ctx.beginPath();
+  ctx.moveTo(...tip);
+  ctx.lineTo(tip[0] - dx * head + px * head * 0.6, tip[1] - dy * head + py * head * 0.6);
+  ctx.lineTo(tip[0] - dx * head - px * head * 0.6, tip[1] - dy * head - py * head * 0.6);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// A bar across an exit, the height of a room square: a spell fires on the way through.
+function wall(ctx, at, dir, tp) {
+  const [dx, dy] = STEP[dir], len = Math.hypot(dx, dy);
+  const px = -dy / len, py = dx / len, half = tp * 0.45 / 2;
+  stroke(ctx, C.wall, 4.5, [], [at[0] - px * half, at[1] - py * half], [at[0] + px * half, at[1] + py * half]);
+}
+
+function drawNode(ctx, r, x, y, tp, picked) {
+  const size = Math.max(tp * 0.45, 3), nx = x - size / 2, ny = y - size / 2;
+  const vertical = r.up && r.down ? C.both : r.up ? C.up : r.down ? C.down : null;
+  let colours = C.room, width = 1, verticalFill = false;
+  if (picked) { colours = C.picked; width = 2; }
+  else if (MAP.show.lair && r.lair) { colours = C.lair; width = 1.5; }
+  else if (MAP.show.shop && r.shop) { colours = C.shop; width = 1.5; }
+  else if (MAP.show.spell && r.spell) { colours = C.spell; width = 1.5; }
+  else if (vertical) { colours = vertical; width = 1.5; verticalFill = true; }
+  ctx.fillStyle = colours[0];
+  ctx.fillRect(nx, ny, size, size);
+  ctx.strokeStyle = colours[1];
+  ctx.lineWidth = width;
+  ctx.strokeRect(nx, ny, size, size);
+  // the stairs still show when another kind took the fill
+  if (vertical && !verticalFill) {
+    const s = Math.max(size * 0.5, 7), right = nx + size;
+    ctx.strokeStyle = C.badgeEdge;
+    ctx.lineWidth = 1;
+    const tri = (fill, y0, y1) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(right - s, y0);
+      ctx.lineTo(right, y0);
+      ctx.lineTo(right, y1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    if (r.up) tri(C.up[0], ny, ny + s);
+    if (r.down) tri(C.down[0], ny + size, ny + size - s);
+  }
+  if (picked) {
+    ctx.strokeStyle = C.ring;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x - tp / 2 + 2, y - tp / 2 + 2, tp - 4, tp - 4);
+    const dot = Math.max(tp * 0.22, 4);
+    ctx.fillStyle = C.dot;
+    ctx.strokeStyle = C.dotEdge;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, dot / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
 
 // ------------------------------------------------------------------ jump box
 
@@ -659,10 +1023,17 @@ function jumpBox() {
 
 // ------------------------------------------------------------------ start
 
+let shownTab = null;
+
 function render() {
   const r = route();
   const tab = TABS.some((t) => t.key === r.tab) ? r.tab : 'items';
+  const from = shownTab;
+  shownTab = tab;
   drawTabs(tab);
+  $('main').hidden = tab === 'map';
+  $('mapview').hidden = tab !== 'map';
+  if (tab === 'map') return drawMap(r, from !== 'map');
   drawList(tab, r);
   drawDetail(tab, r);
 }

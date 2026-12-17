@@ -148,6 +148,8 @@ The world is read once when it starts, and again on the page's **Reload** button
 
 The Rooms tab reads the rooms from a MudPlay set built with `smt mudplay-set`, which has the world as the server runs it and already puts exits and lairs into words. The mods' rooms are hidden for now: a room the database doesn't have is a mod's, and so is an exit to one. Room descriptions and what's in a room now still come from the database. With no set, or one that can't be read, the rooms come from the database.
 
+The Map tab draws the rooms on a grid, north up, one floor at a time, laid out and coloured as MudPlay's map does it (lairs, shops, room spells, stairs; trapped, hidden, one-way and spell-casting exits). Drag to move and use the wheel to zoom. Click a room to pick it: the panel beside the map lists its exits, which pick their rooms on the map (up and down open the other floor), and **Open in Rooms tab** opens its page. The map stays where it was left, and the Map tab goes back to it. A room's page has a **Show on map** button that opens the map with that room picked and in the middle. Each area is always laid out from the same room, so its picture doesn't change with the room asked for. Where the world doesn't lie flat, an exit is drawn dashed between rooms that can't sit side by side, or as a short stub to a room that couldn't be placed.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development

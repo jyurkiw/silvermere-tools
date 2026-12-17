@@ -255,6 +255,11 @@ pub struct World {
     pub maps: BTreeMap<i64, Vec<usize>>,
 
     pub xref: Xref,
+
+    /// The Map tab's graph of the rooms, made when first asked for.
+    pub map_graph: std::sync::OnceLock<super::map::Graph>,
+    /// The Map tab's layouts, by the room each was laid out from.
+    pub map_layouts: std::sync::Mutex<HashMap<Key, std::sync::Arc<serde_json::Value>>>,
 }
 
 impl World {

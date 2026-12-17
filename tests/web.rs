@@ -274,6 +274,57 @@ async fn rooms_from_a_set_hide_the_mods() {
     assert_eq!(camp["description"][0], "A room.");
     let item = c.get("/api/items/64").await;
     assert_eq!(item["where"]["placed"].as_array().unwrap().len(), 3);
+    let map = c.get("/api/map/1/2").await;
+    assert!(
+        map["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["map"] == 1),
+        "the mod's room isn't on the map"
+    );
+    assert_eq!(map["links"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_map_lays_rooms_out_north_up() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    let map = c.get("/api/map/1/1").await;
+    assert_eq!(map["focus"], json!({"map": 1, "room": 1}));
+    let rooms = map["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 2, "the shop and the camp north of it");
+    let at = |n: i64| {
+        let r = rooms.iter().find(|r| r["room"] == n).unwrap();
+        (r["x"].as_i64().unwrap(), r["y"].as_i64().unwrap())
+    };
+    let (shop, camp) = (at(1), at(2));
+    assert_eq!((camp.0, camp.1), (shop.0, shop.1 - 1), "north is up");
+    assert_eq!(rooms.iter().find(|r| r["room"] == 2).unwrap()["lair"], true);
+    let link = &map["links"][0];
+    assert_eq!(link["kind"], "adjacent");
+    assert_eq!(link["one_way"], true, "the camp has no way back");
+    // the camp's map is the same layout, picked on the camp
+    let camp = c.get("/api/map/1/2").await;
+    assert_eq!(camp["origin"], map["origin"]);
+    assert_eq!(camp["focus"]["room"], 2);
+    // a room with no exits is a map of its own
+    assert_eq!(
+        c.get("/api/map/1/3").await["rooms"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // a map by number: around its best-connected room
+    assert_eq!(c.get("/api/map/1").await["focus"]["room"], 1);
+    assert_eq!(c.status("/api/map/1/99").await, StatusCode::NOT_FOUND);
+    assert_eq!(c.status("/api/map/7").await, StatusCode::NOT_FOUND);
+    let (status, js) = c
+        .call(Request::get("/d3.min.js").body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(js.contains("d3js.org v7"));
 }
 
 #[tokio::test]
