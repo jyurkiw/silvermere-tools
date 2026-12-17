@@ -36,6 +36,9 @@ const ITEM_WEAPON: i64 = 1;
 /// The shop type of a gang shop.
 const SHOP_GANG: i64 = 11;
 
+/// `ABL_MINLEVEL`: the level an item asks of its user.
+const ABILITY_MIN_LEVEL: i64 = 135;
+
 /// The shop type of a trainer.
 const SHOP_TRAINING: i64 = 8;
 
@@ -143,6 +146,19 @@ impl World {
         ))
     }
 
+    /// The level an item asks of its user: its `MinLevel` ability, 0 for none.
+    fn min_level(&self, item: i64) -> i64 {
+        self.item_abilities_of
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(|&i| self.item_abilities.row(i))
+            .filter(|a| a.i("ability") == ABILITY_MIN_LEVEL)
+            .map(|a| a.i("value"))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// `GET /api/items`.
     pub fn item_list(&self, q: &HashMap<String, String>) -> Value {
         let ty = q.get("type").and_then(|t| t.parse::<i64>().ok());
@@ -153,6 +169,9 @@ impl World {
             .and_then(|t| t.parse::<i64>().ok())
             .filter(|_| ty == Some(ITEM_WEAPON));
         let limited = q.get("limited").is_some_and(|v| v == "1");
+        // The minimum level, a range: no requirement counts as level 0.
+        let level = |k: &str| q.get(k).and_then(|t| t.trim().parse::<i64>().ok());
+        let (lvmin, lvmax) = (level("lvmin"), level("lvmax"));
         let rows: Vec<Value> = self
             .items
             .iter()
@@ -160,12 +179,19 @@ impl World {
             .filter(|r| worn.is_none_or(|w| r.i("worn") == w))
             .filter(|r| wpn.is_none_or(|w| r.i("wpntype") == w))
             .filter(|r| !limited || r.i("limit_copies") > 0)
+            .filter(|r| {
+                let lvl = self.min_level(r.i("number"));
+                lvmin.is_none_or(|m| lvl >= m) && lvmax.is_none_or(|m| lvl <= m)
+            })
             .filter(|r| matches(r.s("name"), q.get("q").map(String::as_str)))
             .map(|r| {
                 let weapon = r.i("item_type") == ITEM_WEAPON;
+                let lvl = self.min_level(r.i("number"));
                 json!({
                     "id": r.i("number"),
                     "name": r.s("name"),
+                    "lvl": lvl,
+                    "lvl_text": if lvl > 0 { lvl.to_string() } else { String::new() },
                     "type": named(CATEGORIES, r.i("item_type")),
                     "worn": (r.i("worn") != 0).then(|| named(WORN_LOCATIONS, r.i("worn"))),
                     "dmg": weapon.then(|| format!("{}-{}", r.i("mindmg"), r.i("maxdmg"))),

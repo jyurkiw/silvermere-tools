@@ -87,6 +87,7 @@ button:hover { border-color: var(--accent); }
 
 .filters { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 10px; }
 .filters input[type=search] { flex: 1 1 160px; }
+.filters input[type=number] { width: 5em; }
 .filters label { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--muted); }
 .count { color: var(--muted); font-size: 12.5px; margin: 0 0 6px; }
 

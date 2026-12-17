@@ -499,3 +499,37 @@ async fn classes_and_races_show_their_help_screens() {
     let c = Client::with(&w, None, Some(dir.path().join("nowhere"))).await;
     assert_eq!(c.get("/api/classes/12").await["help"], Value::Null);
 }
+
+#[tokio::test]
+async fn items_by_minimum_level() {
+    let w = armoury().await;
+    // ABL_MINLEVEL (135): level 5 and up
+    w.insert(
+        "item_abilities",
+        &[
+            ("item", V::I(64)),
+            ("slot", V::I(0)),
+            ("ability", V::I(135)),
+            ("value", V::I(5)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+    let list = c.get("/api/items?q=longsword").await;
+    assert_eq!(
+        (list[0]["lvl"].clone(), list[0]["lvl_text"].clone()),
+        (json!(5), json!("5"))
+    );
+    let ids = |v: Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(c.get("/api/items?lvmin=5&lvmax=5").await), [64]);
+    assert!(!ids(c.get("/api/items?lvmax=4").await).contains(&64));
+    assert_eq!(ids(c.get("/api/items?lvmin=6").await), Vec::<i64>::new());
+    // nonsense is no filter
+    assert!(ids(c.get("/api/items?lvmin=x").await).contains(&64));
+}

@@ -146,16 +146,18 @@ function options(names, selected, all) {
 
 const LISTS = {
   items: {
-    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'q'].includes(k))),
+    url: (q) => 'items?' + new URLSearchParams([...q].filter(([k]) => ['type', 'worn', 'wpn', 'limited', 'lvmin', 'lvmax', 'q'].includes(k))),
     filters: (q) => `
       <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
       <select data-f="type" aria-label="Type">${options(meta.enums.item_types, q.get('type'), 'Any type')}</select>
       ${q.get('type') === '1'
         ? `<select data-f="wpn" aria-label="Weapon type">${options(meta.enums.weapon_types, q.get('wpn'), 'Any weapon type')}</select>`
         : `<select data-f="worn" aria-label="Worn">${options(uniqueWorn(), q.get('worn'), 'Anywhere')}</select>`}
+      <label>Level <input type="number" min="0" data-f="lvmin" placeholder="from" value="${esc(q.get('lvmin') || '')}">
+        – <input type="number" min="0" data-f="lvmax" placeholder="to" value="${esc(q.get('lvmax') || '')}"></label>
       <label><input type="checkbox" data-f="limited" ${q.get('limited') === '1' ? 'checked' : ''}> limited</label>`,
     cols: (q) => {
-      const base = [['id', '#', 'n'], ['name', 'Name']];
+      const base = [['id', '#', 'n'], ['name', 'Name'], ['lvl', 'Lvl', 'n', 'lvl_text']];
       if (q.get('type') === '1') return [...base, ['wpn', 'Type'], ['dmg', 'Damage'], ['speed', 'Speed', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       if (q.get('type') === '0') return [...base, ['worn', 'Worn'], ['ac', 'AC', 'n'], ['dr', 'DR', 'n'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
       return [...base, ['type', 'Type'], ['worn', 'Worn'], ['weight', 'Wt', 'n'], ['cost_copper', 'Cost', 'n', 'cost']];
@@ -278,9 +280,10 @@ function bindFilters(el, tab, r) {
       if (v) q.set(f, v); else q.delete(f);
       go(tab, route().parts, q);
     };
-    input.addEventListener(input.type === 'search' ? 'input' : 'change', () => {
+    const typed = input.type === 'search' || input.type === 'number';
+    input.addEventListener(typed ? 'input' : 'change', () => {
       clearTimeout(t);
-      t = setTimeout(apply, input.type === 'search' ? 200 : 0);
+      t = setTimeout(apply, typed ? 300 : 0);
     });
   });
 }
