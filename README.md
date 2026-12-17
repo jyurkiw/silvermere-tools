@@ -44,6 +44,7 @@ With only one of `[sqlite]` and `[postgres]`, `database` can be left out.
 listen = "127.0.0.1:8470"      # the default; "0.0.0.0:8470" opens it to other machines
 mudplay_set = 'C:\Users\me\AppData\Local\MudPlay\game data\silvermere'
 reload = 300                   # read the world again every 5 minutes
+assets = 'E:\repos\silvermere-lua\data\assets'   # the server's assets: WCCMMHLP.MSG, the help
 ```
 
 | Option | |
@@ -141,6 +142,7 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 | `--listen <addr:port>` | Where to listen, over `[web] listen`. The default, `127.0.0.1:8470`, is this machine only. On any other address anyone who can reach it can read the whole world, characters included: there's no sign-in. |
 | `--mudplay-set <dir>` | The Rooms tab's MudPlay set, over `[web] mudplay_set`. |
 | `--reload <secs>` | Read the world again this often, over `[web] reload`. |
+| `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
 
 The world is read once when it starts, and again on the page's **Reload** button: what the server changed since shows up then. Fields that play changes (stock, copies in play, monsters alive, what's on the floor) are marked *live*, as of the last read.
 

@@ -128,8 +128,18 @@ struct Client(axum::Router);
 
 impl Client {
     async fn new(w: &World, set: Option<std::path::PathBuf>) -> Self {
+        Self::with(w, set, None).await
+    }
+
+    async fn with(
+        w: &World,
+        set: Option<std::path::PathBuf>,
+        assets: Option<std::path::PathBuf>,
+    ) -> Self {
         let db = Db::open(w.db.url()).await.unwrap();
-        let app = App::new(db, "test".into(), set, None).await.unwrap();
+        let app = App::new(db, "test".into(), set, assets, None)
+            .await
+            .unwrap();
         Client(router(app))
     }
 
@@ -449,4 +459,43 @@ async fn classes_and_races() {
     assert_eq!(human["abilities"].as_array().unwrap().len(), 1);
     assert_eq!(c.status("/api/races/9").await, StatusCode::NOT_FOUND);
     assert_eq!(c.get("/api/search?q=human").await[0]["kind"], "race");
+}
+
+#[tokio::test]
+async fn classes_and_races_show_their_help_screens() {
+    let w = armoury().await;
+    w.insert("classes", &[("number", V::I(12)), ("name", V::T("Mage"))])
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("WCCMMHLP.MSG"),
+        "HL1B0 {Overview} T Help Body\r\n\r\n\
+         HL1T25 {Mages} S 30 Help Topic String\r\n\r\n\
+         HL1B25 {\x1b[0;1;33mMAGES\x1b[3C\x1b[0m100%% %c} T Help Body\r\n\r\n\
+         HL1T44 {Gaunts Gaunt Ones} S 30 Help Topic String\r\n\r\n\
+         HL1B44 {grey} T Help Body\r\n\r\n\
+         HL1T9999 {Help ?} S 30 Help Topic String\r\n\r\n\
+         HL1B9999 {end} T Help Body\r\n",
+    )
+    .unwrap();
+    let c = Client::with(&w, None, Some(dir.path().to_path_buf())).await;
+    assert_eq!(c.get("/api/meta").await["counts"]["help"], 2);
+    let help = &c.get("/api/classes/12").await["help"];
+    assert_eq!(
+        help,
+        &json!([[
+            {"t": "MAGES", "fg": 3, "bg": 0, "b": true},
+            {"t": "   100% .", "fg": 7, "bg": 0, "b": false},
+        ]])
+    );
+    w.insert(
+        "races",
+        &[("number", V::I(14)), ("name", V::T("Gaunt One"))],
+    )
+    .await;
+    let c = Client::with(&w, None, Some(dir.path().to_path_buf())).await;
+    assert_eq!(c.get("/api/races/14").await["help"][0][0]["t"], "grey");
+    // a class with no topic of its own has none, and a missing folder is no failure
+    let c = Client::with(&w, None, Some(dir.path().join("nowhere"))).await;
+    assert_eq!(c.get("/api/classes/12").await["help"], Value::Null);
 }

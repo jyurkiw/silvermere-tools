@@ -123,6 +123,7 @@ pub async fn run(cli: Cli) -> Result<String> {
                     .clone()
                     .or_else(|| cfg.web.mudplay_set.clone()),
                 reload: a.reload.or(cfg.web.reload),
+                assets: a.assets.clone().or_else(|| cfg.web.assets.clone()),
             };
             return web::serve(db, cfg.describe(), &options).await;
         }

@@ -35,3 +35,4 @@ listen = "127.0.0.1:8470"   # the default: this machine only; "0.0.0.0:8470" ope
 # rooms come from the database.
 # mudplay_set = 'C:\Users\me\AppData\Local\MudPlay\game data\silvermere'
 # reload = 300             # read the world again every this many seconds
+# assets = 'E:\repos\silvermere-lua\data\assets'   # WCCMMHLP.MSG: class and race help

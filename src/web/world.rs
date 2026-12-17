@@ -92,6 +92,11 @@ pub struct World {
     pub set: Option<(String, serde_json::Value)>,
     /// Why no set was used, when one was asked for and couldn't be read.
     pub set_error: Option<String>,
+    /// The help topics of `WCCMMHLP.MSG`: their words and text (a template, as the server
+    /// keeps it), in file order.
+    pub help: Vec<(String, String)>,
+    /// Why there's no help, when an assets folder was given.
+    pub help_error: Option<String>,
     /// `Lairs.json` records by group.
     pub lair_groups: HashMap<String, serde_json::Value>,
 
@@ -169,8 +174,14 @@ pub struct World {
 }
 
 impl World {
-    /// Reads the world from `db`, with the rooms from the set in `set` if given.
-    pub async fn load(db: &Db, source: String, set: Option<&Path>) -> Result<Self> {
+    /// Reads the world from `db`, with the rooms from the set in `set` and the help from the
+    /// assets folder `assets`, if given.
+    pub async fn load(
+        db: &Db,
+        source: String,
+        set: Option<&Path>,
+        assets: Option<&Path>,
+    ) -> Result<Self> {
         let t = |name: &'static str, order: &'static str| Table::load(db, name, order);
         let mut w = World {
             loaded_at: std::time::SystemTime::now()
@@ -215,6 +226,12 @@ impl World {
                 .push_str(r.s("text"));
         }
         w.index();
+        if let Some(dir) = assets {
+            match load_help(dir) {
+                Ok(h) => w.help = h,
+                Err(e) => w.help_error = Some(e),
+            }
+        }
         let set = match set {
             Some(dir) => match Set::load(dir) {
                 Ok(s) => Some(s),
@@ -505,6 +522,35 @@ impl World {
         Some([r.s("text0"), r.s("text1"), r.s("text2")])
     }
 
+    /// The help topic for `name` (a class or race): the first, in file order, whose topic
+    /// words hold the name or its plural as whole words ("Gaunt One" in "Gaunts Gaunt
+    /// Ones"), case ignored.
+    pub fn help_for(&self, name: &str) -> Option<&str> {
+        let name = name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if name.is_empty() {
+            return None;
+        }
+        let (one, many) = (format!(" {name} "), format!(" {name}s "));
+        self.help
+            .iter()
+            .find(|(words, _)| {
+                let words = format!(
+                    " {} ",
+                    words
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase()
+                );
+                words.contains(&one) || words.contains(&many)
+            })
+            .map(|(_, text)| text.as_str())
+    }
+
     /// The text block `n`.
     pub fn text(&self, n: i64) -> Option<&str> {
         self.texts.get(&n).map(String::as_str)
@@ -514,4 +560,30 @@ impl World {
     pub fn name_in(&self, table: &Table, ix: &HashMap<i64, usize>, n: i64) -> Option<String> {
         ix.get(&n).map(|&i| table.row(i).s("name").to_string())
     }
+}
+
+/// The help file's topics: words and text, with the server's default talk and yell
+/// characters filled in.
+fn load_help(dir: &Path) -> std::result::Result<Vec<(String, String)>, String> {
+    use silvermere_text::catalogue::HELP_END_MARK;
+    use silvermere_text::package::{help_topics, parse_msg};
+    const FILE: &str = "WCCMMHLP.MSG";
+    let path = dir.join(FILE);
+    let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entries = parse_msg(FILE, &data).map_err(|e| e.to_string())?;
+    let topics = help_topics(&entries).map_err(|e| e.to_string())?;
+    Ok(topics
+        .topics
+        .into_iter()
+        .filter(|t| t.words != HELP_END_MARK)
+        .map(|t| {
+            let text = t
+                .text
+                .replace("{talk_char}", ".")
+                .replace("{yell_char}", "\"")
+                .replace("{{", "{")
+                .replace("}}", "}");
+            (t.words, text)
+        })
+        .collect())
 }

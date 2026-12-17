@@ -78,6 +78,10 @@ pub struct ServeArgs {
     /// database.
     #[arg(long, value_name = "DIR")]
     pub mudplay_set: Option<PathBuf>,
+    /// The server's assets folder, holding `WCCMMHLP.MSG` (the help shown with each class),
+    /// over the configuration's `[web] assets`.
+    #[arg(long, value_name = "DIR")]
+    pub assets: Option<PathBuf>,
     /// Read the world again every this many seconds, over `[web] reload` (0: never).
     #[arg(long, value_name = "SECS")]
     pub reload: Option<u64>,

@@ -76,6 +76,11 @@ function msg(m, label) {
 
 const text = (t) => (t && t.text ? `<pre class="desc">${esc(t.text)}</pre>` : '');
 const raw = (r) => (r ? `<details class="raw"><summary>Raw record</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>` : '');
+// An ANSI screen from the server (lines of runs {t, fg, bg, b}) as a terminal: the colours of
+// a DOS console, bold for the bright half.
+const screen = (lines) => `<pre class="term">${lines.map((runs) => runs.map((r) =>
+  `<span class="f${r.fg}${r.b ? 'b' : ''} k${r.bg}">${esc(r.t)}</span>`).join('')).join('\n')}</pre>`;
+
 const card = (title, body, wide) => (body ? `<div class="card${wide ? ' wide' : ''}"><h2>${esc(title)}</h2>${body}</div>` : '');
 const dl = (pairs) => {
   const rows = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
@@ -473,7 +478,12 @@ const DETAILS = {
       ${card('Class', stats)}
       ${card('Abilities', abilities(v.abilities))}
       ${card('Trained at', trainers)}
+    </div>
+    <div class="pair">
       ${card('Level titles', titles)}
+      ${v.help ? card('Help', screen(v.help)) : ''}
+    </div>
+    <div class="cards">
       ${card(`Spells it can cast (${v.spells.length})`, spells, true)}
       ${card(`Items only some classes may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
     </div>${raw(v.raw)}`;
@@ -493,7 +503,8 @@ const DETAILS = {
       ${card('Stats', range)}
       ${card('Abilities', abilities(v.abilities))}
       ${card(`Items only some races may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
-    </div>${raw(v.raw)}`;
+    </div>
+    ${v.help ? `<div class="solo">${card('Help', screen(v.help))}</div>` : ''}${raw(v.raw)}`;
   },
 
   rooms(v) {

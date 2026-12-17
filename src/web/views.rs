@@ -787,6 +787,7 @@ impl World {
             "combat": r.i("combat"),
             "abilities": self.abilities(&self.class_abilities, self.class_abilities_of.get(&n)),
             "titles": self.text(r.i("titles")).map(titles),
+            "help": self.help_for(r.s("name")).map(super::ansi::render),
             "spells": spells,
             "trainers": trainers,
             "items": self.items_of(&self.item_classes, self.items_of_class.get(&n)),
@@ -835,6 +836,7 @@ impl World {
             "hp": r.i("hpbonus"),
             "cp": r.i("basecp"),
             "stats": stats,
+            "help": self.help_for(r.s("name")).map(super::ansi::render),
             "abilities": self.abilities(&self.race_abilities, self.race_abilities_of.get(&n)),
             "items": self.items_of(&self.item_races, self.items_of_race.get(&n)),
             "characters": self.characters.iter().filter(|c| c.i("race") == n).count(),
@@ -925,6 +927,7 @@ impl World {
                 "rooms": self.rooms.len(),
                 "maps": self.maps.len(),
                 "classes": self.classes.len(),
+                "help": self.help.len(),
                 "races": self.races.len(),
             },
             "enums": {
