@@ -10,11 +10,12 @@ const TABS = [
   { key: 'rooms', label: 'Rooms', count: 'rooms' },
   { key: 'classes', label: 'Classes', count: 'classes' },
   { key: 'races', label: 'Races', count: 'races' },
+  { key: 'spells', label: 'Spells', count: 'spells' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Shops', 'Spells', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Shops', 'Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -193,6 +194,17 @@ LISTS.races = {
   cols: () => [['id', '#', 'n'], ['name', 'Name'], ['exp', 'Exp', 'n', 'exp_pct'], ['hp', 'HP/level', 'n'], ['cp', 'CP', 'n']],
   key: (r) => [r.id],
   shape: (rows) => rows.map((r) => ({ ...r, exp_pct: pct(r.exp) })),
+};
+
+LISTS.spells = {
+  url: (q) => 'spells?' + new URLSearchParams([...q].filter(([k]) => ['school', 'lvmin', 'lvmax', 'q'].includes(k))),
+  filters: (q) => `
+    <input type="search" data-f="q" placeholder="Name or command…" value="${esc(q.get('q') || '')}">
+    <select data-f="school" aria-label="School">${options(['', ...meta.enums.schools.slice(1)], q.get('school'), 'Any school')}</select>
+    <label>Level <input type="number" min="0" data-f="lvmin" placeholder="from" value="${esc(q.get('lvmin') || '')}">
+      – <input type="number" min="0" data-f="lvmax" placeholder="to" value="${esc(q.get('lvmax') || '')}"></label>`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['cmd', 'Cmd'], ['school', 'School'], ['magelvl', 'Mg', 'n'], ['level', 'Lvl', 'n'], ['mana', 'Mana', 'n'], ['target', 'Target']],
+  key: (r) => [r.id],
 };
 
 // The worn locations, each name once (the game's list repeats some), by first code.
@@ -508,6 +520,45 @@ const DETAILS = {
       ${card(`Items only some races may use, this one among them (${v.items.length})`, v.items.length ? links(v.items) : '', true)}
     </div>
     ${v.help ? `<div class="solo">${card('Help', screen(v.help))}</div>` : ''}${raw(v.raw)}`;
+  },
+
+  spells(v) {
+    const sub = [v.cmd && `"${v.cmd}"`, v.school === 'None' ? 'no school' : `${v.school} ${v.magelvl}`, v.level ? `level ${v.level}` : 'not learned (level 0)', `#${v.id}`].filter(Boolean).join(' · ');
+    const grow = (inc, lvls) => (lvls > 0 && inc ? `, +${inc} every ${lvls === 1 ? 'level' : lvls + ' levels'}` : '');
+    const d = v.duration;
+    const stats = dl([
+      ['Command', v.cmd ? esc(v.cmd) : ''],
+      ['School', v.school === 'None' ? 'none' : `${esc(v.school)}, magic level ${v.magelvl}`],
+      ['Level', v.level ? num(v.level) : 'none: monsters, items and rooms only'],
+      ['Mana', num(v.mana)],
+      ['Energy', num(v.energy)],
+      ['Difficulty', v.difficulty >= 200 ? `${v.difficulty} (never fails)` : num(v.difficulty)],
+      ['Type', esc(v.type)],
+      ['Target', esc(v.target)],
+      ['Element', v.element ? esc(v.element) : ''],
+      ['Resisted', v.resist ? `${esc(v.resist.when)}, by ${esc(v.resist.stat)}` : 'never'],
+      ['Value', `${v.value.min}–${v.value.max}${grow(v.value.mininc, v.value.minlvls) && ' (min' + grow(v.value.mininc, v.value.minlvls) + ')'}${grow(v.value.maxinc, v.value.maxlvls) && ' (max' + grow(v.value.maxinc, v.value.maxlvls) + ')'}`],
+      ['Duration', d.base || d.inc ? `${d.base} rounds${grow(d.inc, d.lvls)}` : ''],
+      ['Level cap', v.levelcap ? `counts the caster as level ${v.levelcap} at most` : ''],
+    ].filter(([, x]) => x !== ''));
+    const strength = v.strength.length > 1
+      ? table(['Caster level', 'Value', 'Duration'], v.strength.map((s) => [s.level, `${s.min}–${s.max}`, s.duration ? `${s.duration} rounds` : '']))
+        + '<p class="muted">Before the caster\'s spell damage and duration bonuses. A duration below level × ' + d.reroll + ' is re-rolled up to it.</p>'
+      : '';
+    const u = v.used;
+    const how = (list, key) => table(['', 'How'], list.map((x) => [link(x[key]), esc(x.how)]));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p>
+    ${v.description ? `<p>${esc(v.description)}</p>` : ''}<div class="cards">
+      ${card('Spell', stats)}
+      ${card('Strength by caster level', strength)}
+      ${card('Abilities', abilities(v.abilities))}
+      ${card('Messages', msg(v.messages, 'Cast'))}
+      ${card('Classes that learn it', v.classes.length ? links(v.classes) : '')}
+      ${card(`Monsters (${u.monsters.length})`, u.monsters.length ? how(u.monsters, 'monster') : '', true)}
+      ${card(`Items (${u.items.length})`, u.items.length ? how(u.items, 'link') : '', true)}
+      ${card(`Spells (${u.spells.length})`, u.spells.length ? how(u.spells, 'link') : '')}
+      ${card(`Rooms (${u.rooms.length})`, u.rooms.length ? how(u.rooms, 'room') : '', true)}
+    </div>${raw(v.raw)}`;
   },
 
   rooms(v) {

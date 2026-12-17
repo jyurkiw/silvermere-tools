@@ -533,3 +533,157 @@ async fn items_by_minimum_level() {
     // nonsense is no filter
     assert!(ids(c.get("/api/items?lvmin=x").await).contains(&64));
 }
+
+#[tokio::test]
+async fn spells_and_who_uses_them() {
+    let w = armoury().await;
+    // magic missile: Mage 1, level 1, 4-12 plus 1 max every 2 levels, counted to level 6
+    w.insert(
+        "spells",
+        &[
+            ("number", V::I(1)),
+            ("name", V::T("magic missile")),
+            ("shortnm", V::T("mmis")),
+            ("magery", V::I(1)),
+            ("magelvl", V::I(1)),
+            ("level", V::I(1)),
+            ("minval", V::I(4)),
+            ("maxval", V::I(12)),
+            ("maxinc", V::I(1)),
+            ("maxlvls", V::I(2)),
+            ("levelcap", V::I(6)),
+            ("resmode", V::I(2)),
+            ("resstat", V::I(0)),
+        ],
+    )
+    .await;
+    // a monster's spell: never learned
+    w.insert(
+        "spells",
+        &[
+            ("number", V::I(2)),
+            ("name", V::T("burning summon")),
+            ("magery", V::I(1)),
+            ("level", V::I(0)),
+        ],
+    )
+    .await;
+    w.insert(
+        "monster_spells",
+        &[
+            ("monster", V::I(20)),
+            ("slot", V::I(0)),
+            ("spell", V::I(2)),
+            ("pct", V::I(10)),
+            ("level", V::I(3)),
+        ],
+    )
+    .await;
+    // the longsword's "One Time Cast" (ability 43) of magic missile
+    w.insert(
+        "item_abilities",
+        &[
+            ("item", V::I(64)),
+            ("slot", V::I(0)),
+            ("ability", V::I(43)),
+            ("value", V::I(1)),
+        ],
+    )
+    .await;
+    w.insert(
+        "classes",
+        &[
+            ("number", V::I(12)),
+            ("name", V::T("Mage")),
+            ("magery", V::I(1)),
+            ("magelvl", V::I(3)),
+        ],
+    )
+    .await;
+    // room 1/4's command block: eating the fungus goes on in block 51, which casts it
+    w.insert(
+        "text_blocks",
+        &[
+            ("number", V::I(50)),
+            ("part", V::I(0)),
+            (
+                "text",
+                V::T("eat fungus:message 3:text 51\r\nlook:message 4\r\n"),
+            ),
+        ],
+    )
+    .await;
+    w.insert(
+        "text_blocks",
+        &[
+            ("number", V::I(51)),
+            ("part", V::I(0)),
+            ("text", V::T("random 52:text 50\r\n")),
+        ],
+    )
+    .await;
+    // a random table: the roll, then the clauses
+    w.insert(
+        "text_blocks",
+        &[
+            ("number", V::I(52)),
+            ("part", V::I(0)),
+            ("text", V::T("50:cast 9\r\n100:cast 2\r\n")),
+        ],
+    )
+    .await;
+    w.insert(
+        "rooms",
+        &[
+            ("map", V::I(1)),
+            ("room", V::I(4)),
+            ("name", V::T("Cave Mouth")),
+            ("cmdtext", V::I(50)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["counts"]["spells"], 1);
+    // the list: learned spells only, by school, level and name or command
+    let names = |v: Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(c.get("/api/spells").await), ["magic missile"]);
+    assert_eq!(names(c.get("/api/spells?all=1").await).len(), 2);
+    assert_eq!(names(c.get("/api/spells?q=mmis").await), ["magic missile"]);
+    assert_eq!(names(c.get("/api/spells?school=2").await).len(), 0);
+    assert_eq!(names(c.get("/api/spells?lvmin=2").await).len(), 0);
+
+    let mm = c.get("/api/spells/1").await;
+    assert_eq!(mm["classes"][0]["name"], "Mage");
+    assert_eq!(mm["resist"]["stat"], "Magic Resistance");
+    // 12 + level/2, the level held to 6
+    let at: Vec<(i64, i64)> = mm["strength"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["level"].as_i64().unwrap(), s["max"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(at, [(1, 12), (5, 14), (6, 15)]);
+    // the abilities naming the spell, and its name from the ability's word
+    assert_eq!(mm["used"]["items"][0]["link"]["name"], "longsword");
+    assert!(
+        mm["used"]["items"][0]["how"]
+            .as_str()
+            .unwrap()
+            .contains("Cast")
+    );
+
+    // a level-0 spell still has its page, and the monster that casts it
+    let bs = c.get("/api/spells/2").await;
+    assert_eq!(bs["learned"], false);
+    assert_eq!(bs["classes"], json!([]));
+    assert_eq!(bs["used"]["monsters"][0]["monster"]["name"], "mercenary");
+    assert_eq!(bs["used"]["rooms"][0]["how"], "\"eat fungus\" casts it");
+    assert!(c.get("/api/search?q=burning").await[0]["kind"] == "spell");
+    assert_eq!(c.status("/api/spells/99").await, StatusCode::NOT_FOUND);
+}
