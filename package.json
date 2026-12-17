@@ -1,0 +1,12 @@
+{
+  "name": "silvermere-tools-e2e",
+  "private": true,
+  "description": "Browser tests of smt serve (see e2e/README.md)",
+  "scripts": {
+    "e2e": "playwright test",
+    "e2e:report": "playwright show-report e2e/report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

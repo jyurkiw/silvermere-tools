@@ -2,3 +2,7 @@
 /smt.toml
 serve.ps1
 regenerate.ps1
+/node_modules
+/e2e/.world
+/e2e/results
+/e2e/report

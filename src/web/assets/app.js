@@ -308,8 +308,9 @@ function cell(row, k, show) {
 }
 
 function bindFilters(el, tab, r) {
-  let t;
   el.querySelectorAll('[data-f]').forEach((input) => {
+    // each filter its own wait: a change to one doesn't drop another's pending change
+    let t;
     const apply = () => {
       const q = new URLSearchParams(route().q);
       const f = input.dataset.f;
