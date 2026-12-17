@@ -568,6 +568,16 @@ async fn spells_and_who_uses_them() {
         ],
     )
     .await;
+    // built but never put in the game
+    w.insert(
+        "spells",
+        &[
+            ("number", V::I(3)),
+            ("name", V::T("dusty curse")),
+            ("level", V::I(0)),
+        ],
+    )
+    .await;
     w.insert(
         "monster_spells",
         &[
@@ -653,7 +663,15 @@ async fn spells_and_who_uses_them() {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(c.get("/api/spells").await), ["magic missile"]);
-    assert_eq!(names(c.get("/api/spells?all=1").await).len(), 2);
+    assert_eq!(names(c.get("/api/spells?all=1").await).len(), 3);
+    // the orphans: no class learns them, nothing uses them
+    assert_eq!(
+        names(c.get("/api/spells?school=orphan").await),
+        ["dusty curse"]
+    );
+    assert_eq!(c.get("/api/meta").await["counts"]["orphan_spells"], 1);
+    assert_eq!(c.get("/api/spells/3").await["orphan"], true);
+    assert_eq!(c.get("/api/spells/2").await["orphan"], false);
     assert_eq!(names(c.get("/api/spells?q=mmis").await), ["magic missile"]);
     assert_eq!(names(c.get("/api/spells?school=2").await).len(), 0);
     assert_eq!(names(c.get("/api/spells?lvmin=2").await).len(), 0);

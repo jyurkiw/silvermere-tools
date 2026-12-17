@@ -122,6 +122,9 @@ pub struct Xref {
     pub spell_exits: HashMap<i64, Vec<(Key, &'static str)>>,
     /// spell → the scripts (command text blocks) that cast or teach it: whose, and how
     pub spell_scripts: HashMap<i64, Vec<(Owner, String)>>,
+    /// The spells something uses: a class learns it, or a monster, item, spell, room,
+    /// exit or script names it (what a spell page lists). The rest are orphans.
+    pub spells_used: std::collections::HashSet<i64>,
     /// monster → lairs that make it
     pub monster_lairs: HashMap<i64, Vec<Key>>,
     /// monster → rooms it's the NPC of
@@ -573,7 +576,58 @@ impl World {
             x.active_of.entry(a.i("knownnum")).or_default().push(i);
         }
         x.spell_scripts = self.spell_scripts();
+        x.spells_used = self.spells_used(&x);
         self.xref = x;
+    }
+
+    /// The spells something uses (see [`Xref::spells_used`]), only those that exist.
+    fn spells_used(&self, x: &Xref) -> std::collections::HashSet<i64> {
+        use super::views::SPELL_ABILITIES;
+        use silvermere_types::names::ABILITY_NAMES;
+        let mut used: Vec<i64> = Vec::new();
+        // learned: its school, at a magic level some class reaches, level 1 and up
+        for s in self
+            .spells
+            .iter()
+            .filter(|s| s.i("level") > 0 && s.i("magery") != 0)
+        {
+            if self
+                .classes
+                .iter()
+                .any(|c| c.i("magery") == s.i("magery") && c.i("magelvl") >= s.i("magelvl"))
+            {
+                used.push(s.i("number"));
+            }
+        }
+        used.extend(self.monster_spells.iter().map(|c| c.i("spell")));
+        for a in self.monster_attacks.iter() {
+            match a.i("kind") {
+                2 => used.push(a.i("accuracy")),
+                1 => used.push(a.i("hitspell")),
+                _ => {}
+            }
+        }
+        for m in self.monsters.iter() {
+            used.extend([m.i("deathspell"), m.i("createspell")]);
+        }
+        for t in [&self.item_abilities, &self.spell_abilities] {
+            used.extend(
+                t.iter()
+                    .filter(|a| {
+                        let name = crate::lookup::named(ABILITY_NAMES, a.i("ability"));
+                        SPELL_ABILITIES.contains(&name.as_str())
+                    })
+                    .map(|a| a.i("value")),
+            );
+        }
+        used.extend(self.item_negates.iter().map(|x| x.i("spell")));
+        used.extend(self.rooms.iter().map(|r| r.spell));
+        used.extend(self.db_rooms.iter().map(|r| r.i("picktrap")));
+        used.extend(x.spell_exits.keys());
+        used.extend(x.spell_scripts.keys());
+        used.into_iter()
+            .filter(|n| self.spell_ix.contains_key(n))
+            .collect()
     }
 
     /// Spell → the scripts that cast or teach it. A command line counts what its own

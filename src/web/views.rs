@@ -20,7 +20,7 @@ use crate::lookup::named;
 use crate::wealth::{Purse, summary};
 
 /// Abilities whose value is a spell number.
-const SPELL_ABILITIES: &[&str] = &[
+pub(super) const SPELL_ABILITIES: &[&str] = &[
     "Link to Spell",
     "One Time Cast",
     "Remove spell",
@@ -879,10 +879,13 @@ impl World {
     pub fn spell_list(&self, q: &HashMap<String, String>) -> Value {
         let num = |k: &str| q.get(k).and_then(|t| t.trim().parse::<i64>().ok());
         let (school, lvmin, lvmax) = (num("school"), num("lvmin"), num("lvmax"));
-        let all = q.get("all").is_some_and(|v| v == "1");
+        // `school=orphan`: the spells no class learns and nothing uses, at any level
+        let orphans = q.get("school").is_some_and(|v| v == "orphan");
+        let all = orphans || q.get("all").is_some_and(|v| v == "1");
         self.spells
             .iter()
             .filter(|r| all || r.i("level") > 0)
+            .filter(|r| !orphans || !self.xref.spells_used.contains(&r.i("number")))
             .filter(|r| school.is_none_or(|m| r.i("magery") == m))
             .filter(|r| lvmin.is_none_or(|m| r.i("level") >= m))
             .filter(|r| lvmax.is_none_or(|m| r.i("level") <= m))
@@ -990,6 +993,7 @@ impl World {
             "strength": strength,
             "abilities": self.abilities(&self.spell_abilities, self.spell_abilities_of.get(&n)),
             "messages": self.message_json(r.i("msgnum")),
+            "orphan": !self.xref.spells_used.contains(&n),
             "classes": classes,
             "used": self.spell_users(n),
             "raw": r.raw(),
@@ -1165,6 +1169,7 @@ impl World {
                 "help": self.help.len(),
                 "races": self.races.len(),
                 "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
+                "orphan_spells": self.spells.len() - self.xref.spells_used.len(),
             },
             "enums": {
                 "item_types": CATEGORIES,

@@ -200,7 +200,8 @@ LISTS.spells = {
   url: (q) => 'spells?' + new URLSearchParams([...q].filter(([k]) => ['school', 'lvmin', 'lvmax', 'q'].includes(k))),
   filters: (q) => `
     <input type="search" data-f="q" placeholder="Name or command…" value="${esc(q.get('q') || '')}">
-    <select data-f="school" aria-label="School">${options(['', ...meta.enums.schools.slice(1)], q.get('school'), 'Any school')}</select>
+    <select data-f="school" aria-label="School">${options(['', ...meta.enums.schools.slice(1)], q.get('school'), 'Any school')}
+      <option value="orphan"${q.get('school') === 'orphan' ? ' selected' : ''} title="Built but never put in the game: no class learns them and nothing casts them">Orphaned (${num(meta.counts.orphan_spells)})</option></select>
     <label>Level <input type="number" min="0" data-f="lvmin" placeholder="from" value="${esc(q.get('lvmin') || '')}">
       – <input type="number" min="0" data-f="lvmax" placeholder="to" value="${esc(q.get('lvmax') || '')}"></label>`,
   cols: () => [['id', '#', 'n'], ['name', 'Name'], ['cmd', 'Cmd'], ['school', 'School'], ['magelvl', 'Mg', 'n'], ['level', 'Lvl', 'n'], ['mana', 'Mana', 'n'], ['target', 'Target']],
@@ -523,7 +524,7 @@ const DETAILS = {
   },
 
   spells(v) {
-    const sub = [v.cmd && `"${v.cmd}"`, v.school === 'None' ? 'no school' : `${v.school} ${v.magelvl}`, v.level ? `level ${v.level}` : 'not learned (level 0)', `#${v.id}`].filter(Boolean).join(' · ');
+    const sub = [v.orphan && 'orphaned: no class learns it and nothing uses it', v.cmd && `"${v.cmd}"`, v.school === 'None' ? 'no school' : `${v.school} ${v.magelvl}`, v.level ? `level ${v.level}` : 'not learned (level 0)', `#${v.id}`].filter(Boolean).join(' · ');
     const grow = (inc, lvls) => (lvls > 0 && inc ? `, +${inc} every ${lvls === 1 ? 'level' : lvls + ' levels'}` : '');
     const d = v.duration;
     const stats = dl([
