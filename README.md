@@ -165,3 +165,14 @@ Press `/` to jump to anything by name or number, or to a room as `map/room`.
 ```sh
 SILVERMERE_DATABASE_URL=postgres://silvermere:silvermere@localhost:5432/silvermere cargo test
 ```
+
+### Browser tests
+
+`e2e/` holds Playwright tests of `smt serve`: every tab, the map's canvas, hover card and menus, run headless in a browser of their own. They need Node and a Rust toolchain:
+
+```sh
+npm ci
+npx playwright test
+```
+
+Playwright writes a small test world (`tests/e2e_world.rs`, SQLite and a MudPlay set) into `e2e/.world` and serves it on port 8472. Locally the tests use the installed Chrome. To use Playwright's own Chromium, run `npx playwright install chromium` and set `PW_CHANNEL=chromium`. CI does this. More in `e2e/README.md`.
