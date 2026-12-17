@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>silvermere world</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#/items">silvermere</a>
+  <span class="source" id="source"></span>
+  <div class="jump">
+    <input id="jump" type="search" placeholder="Jump to… (press /)" autocomplete="off" aria-label="Jump to an item, monster or room">
+    <ul id="jump-results" class="jump-results" hidden></ul>
+  </div>
+  <span class="loaded" id="loaded"></span>
+  <button id="reload" type="button" title="Read the world again">Reload</button>
+</header>
+<nav class="tabs" id="tabs" aria-label="Kinds"></nav>
+<main class="split" id="main">
+  <section class="list" id="list" aria-label="List"></section>
+  <section class="detail" id="detail" aria-label="Detail"></section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -27,3 +27,11 @@ port = 5432               # the default
 database = "silvermere"   # the default
 user = "silvermere"       # -u/--user overrides it
 password = "change-me"    # -p/--password overrides it; leave it out to give it with -p
+
+# smt serve: the world as a web page. Every key is optional.
+[web]
+listen = "127.0.0.1:8470"   # the default: this machine only; "0.0.0.0:8470" opens it to others
+# The MudPlay set (as smt mudplay-set --out writes it) the Rooms tab reads. Without one the
+# rooms come from the database.
+# mudplay_set = 'C:\Users\me\AppData\Local\MudPlay\game data\silvermere'
+# reload = 300             # read the world again every this many seconds

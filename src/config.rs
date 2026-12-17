@@ -63,6 +63,18 @@ fn silvermere() -> String {
     "silvermere".into()
 }
 
+/// The `[web]` table: `smt serve`'s settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Web {
+    /// The address and port to listen on, `127.0.0.1:8470` by default (this machine only).
+    pub listen: Option<String>,
+    /// The MudPlay set folder the Rooms tab reads.
+    pub mudplay_set: Option<PathBuf>,
+    /// Read the world again this often, in seconds.
+    pub reload: Option<u64>,
+}
+
 /// The file as written.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +82,8 @@ pub struct File {
     pub database: Option<Backend>,
     pub sqlite: Option<Sqlite>,
     pub postgres: Option<Postgres>,
+    #[serde(default)]
+    pub web: Web,
 }
 
 /// The file with the command line's overrides applied.
@@ -78,6 +92,7 @@ pub struct Config {
     pub backend: Backend,
     pub sqlite: Option<Sqlite>,
     pub postgres: Option<Postgres>,
+    pub web: Web,
 }
 
 /// The configuration file to read: `--config`, then `$SMT_CONFIG`, then `./smt.toml`,
@@ -162,6 +177,7 @@ pub fn apply(file: File, cli: &Cli) -> Result<Config> {
         backend,
         sqlite: file.sqlite,
         postgres,
+        web: file.web,
     })
 }
 
@@ -181,6 +197,23 @@ impl Config {
                 })?;
                 Ok(postgres_url(p))
             }
+        }
+    }
+}
+
+impl Config {
+    /// Which database, for showing: the SQLite file, or the PostgreSQL server and database
+    /// (never the user or password).
+    pub fn describe(&self) -> String {
+        match self.backend {
+            Backend::Sqlite => self.sqlite.as_ref().map_or_else(
+                || "sqlite".into(),
+                |s| format!("sqlite {}", s.path.display()),
+            ),
+            Backend::Postgres => self.postgres.as_ref().map_or_else(
+                || "postgres".into(),
+                |p| format!("postgres {}:{}/{}", p.host, p.port, p.database),
+            ),
         }
     }
 }
@@ -314,6 +347,18 @@ password = "p@ss word"
                 .to_string()
                 .contains("no SQLite database")
         );
+    }
+
+    #[test]
+    fn the_web_table_and_the_description() {
+        let f = parse("[sqlite]\npath = \"w.db\"\n[web]\nlisten = \"0.0.0.0:9000\"\nreload = 60")
+            .unwrap();
+        assert_eq!(f.web.listen.as_deref(), Some("0.0.0.0:9000"));
+        assert_eq!(f.web.reload, Some(60));
+        assert!(parse("[sqlite]\npath = \"w.db\"\n[web]\nport = 1").is_err());
+        let c = apply(parse(BOTH).unwrap(), &cli(&["--pg"])).unwrap();
+        assert_eq!(c.describe(), "postgres localhost:5432/silvermere");
+        assert!(!c.describe().contains("p@ss"));
     }
 
     #[test]

@@ -61,6 +61,26 @@ pub enum Command {
     /// Build a MudPlay game-data set of the world as the server runs it: a base set imported
     /// from the stock MDB, plus the monsters and rooms the script packs add or change.
     MudplaySet(MudplaySetArgs),
+    /// Serve the world as a web page: items, monsters and rooms in tabs, every reference a
+    /// link. Read-only.
+    Serve(ServeArgs),
+}
+
+/// `smt serve`.
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// The address and port to listen on, over the configuration's `[web] listen`.
+    /// The default, 127.0.0.1:8470, is this machine only; 0.0.0.0:<port> opens it to others.
+    #[arg(long, value_name = "ADDR:PORT")]
+    pub listen: Option<std::net::SocketAddr>,
+    /// The MudPlay set folder the Rooms tab reads (as `smt mudplay-set --out` writes it),
+    /// over the configuration's `[web] mudplay_set`. Without one the rooms come from the
+    /// database.
+    #[arg(long, value_name = "DIR")]
+    pub mudplay_set: Option<PathBuf>,
+    /// Read the world again every this many seconds, over `[web] reload` (0: never).
+    #[arg(long, value_name = "SECS")]
+    pub reload: Option<u64>,
 }
 
 /// `smt mudplay-set`.

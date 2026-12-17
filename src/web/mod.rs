@@ -1,0 +1,339 @@
+//! `smt serve`: the world in a browser.
+//!
+//! One axum router: the page itself (HTML, CSS and JS built into the binary) at `/`, and
+//! a read-only JSON API at `/api`. Everything is served from a [`World`] snapshot read at
+//! start; `POST /api/reload` (the page's reload button) or `--reload <secs>` reads a new one
+//! and swaps it in, so the page keeps working while it reads.
+//!
+//! The design is `designs/web-frontend-design.md`.
+
+pub mod mudset;
+pub mod raw;
+pub mod views;
+pub mod world;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde_json::{Value, json};
+
+use crate::db::Db;
+use crate::{Error, Result};
+pub use world::World;
+
+/// Where `smt serve` listens unless told otherwise: this machine only.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
+
+/// How to serve.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The address and port to listen on.
+    pub listen: SocketAddr,
+    /// The MudPlay set the Rooms tab reads, if any.
+    pub set: Option<PathBuf>,
+    /// Read the world again this often, in seconds.
+    pub reload: Option<u64>,
+}
+
+/// What the handlers share.
+pub struct App {
+    db: Db,
+    source: String,
+    set: Option<PathBuf>,
+    world: RwLock<Arc<World>>,
+    reloading: tokio::sync::Mutex<()>,
+    /// The host names the page answers to; `None`: any.
+    hosts: Option<Vec<String>>,
+}
+
+type Shared = Arc<App>;
+
+impl App {
+    /// Reads the world and makes the app. `hosts`: the host names to answer to (`None` for
+    /// any).
+    pub async fn new(
+        db: Db,
+        source: String,
+        set: Option<PathBuf>,
+        hosts: Option<Vec<String>>,
+    ) -> Result<Shared> {
+        let world = World::load(&db, source.clone(), set.as_deref()).await?;
+        Ok(Arc::new(App {
+            db,
+            source,
+            set,
+            world: RwLock::new(Arc::new(world)),
+            reloading: tokio::sync::Mutex::new(()),
+            hosts,
+        }))
+    }
+
+    /// The current snapshot.
+    pub fn world(&self) -> Arc<World> {
+        self.world.read().expect("not poisoned").clone()
+    }
+
+    /// Reads the world again and swaps it in.
+    pub async fn reload(&self) -> Result<()> {
+        let _one_at_a_time = self.reloading.lock().await;
+        let w = World::load(&self.db, self.source.clone(), self.set.as_deref()).await?;
+        *self.world.write().expect("not poisoned") = Arc::new(w);
+        Ok(())
+    }
+}
+
+/// The host names a listener on `addr` answers to: on a loopback address only the names of
+/// this machine, so a web page elsewhere can't reach it through a name it controls (DNS
+/// rebinding); on any other address, any name.
+pub fn hosts_for(addr: &SocketAddr) -> Option<Vec<String>> {
+    addr.ip().is_loopback().then(|| {
+        ["localhost", "127.0.0.1", "::1"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    })
+}
+
+/// `smt serve`: serves until stopped.
+pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
+    if !o.listen.ip().is_loopback() {
+        eprintln!(
+            "smt: listening on {}, which other machines can reach. The page has no sign-in: \
+             anyone who can reach it can read the whole world, characters included.",
+            o.listen
+        );
+    }
+    let app = App::new(db, source, o.set.clone(), hosts_for(&o.listen)).await?;
+    report(&app.world());
+    if let Some(secs) = o.reload.filter(|&s| s > 0) {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(secs));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                if let Err(e) = app.reload().await {
+                    eprintln!("smt: reload: {e}");
+                }
+            }
+        });
+    }
+    let listener = tokio::net::TcpListener::bind(o.listen)
+        .await
+        .map_err(|e| Error::Invalid(format!("can't listen on {}: {e}", o.listen)))?;
+    println!(
+        "smt: serving the world at http://{}/ (Ctrl+C to stop)",
+        o.listen
+    );
+    axum::serve(listener, router(app.clone()))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .map_err(|e| Error::Invalid(format!("serving: {e}")))?;
+    app.db.close().await;
+    Ok(String::new())
+}
+
+fn report(w: &World) {
+    match (&w.set, &w.set_error) {
+        (Some((path, _)), _) => eprintln!("smt: rooms from the MudPlay set at {path}"),
+        (None, Some(e)) => eprintln!("smt: {e}; rooms from the database instead"),
+        (None, None) => eprintln!("smt: rooms from the database (no MudPlay set given)"),
+    }
+    eprintln!(
+        "smt: {} items, {} monsters, {} rooms on {} maps",
+        w.items.len(),
+        w.monsters.len(),
+        w.rooms.len(),
+        w.maps.len()
+    );
+}
+
+/// The routes.
+pub fn router(app: Shared) -> Router {
+    Router::new()
+        .route("/", get(|| async { asset("text/html", INDEX) }))
+        .route(
+            "/app.js",
+            get(|| async { asset("text/javascript", APP_JS) }),
+        )
+        .route("/style.css", get(|| async { asset("text/css", STYLE) }))
+        .route("/api/meta", get(meta))
+        .route("/api/search", get(search))
+        .route("/api/items", get(items))
+        .route("/api/items/{n}", get(item))
+        .route("/api/monsters", get(monsters))
+        .route("/api/monsters/{n}", get(monster))
+        .route("/api/maps", get(maps))
+        .route("/api/maps/{map}/rooms", get(map_rooms))
+        .route("/api/rooms/{map}/{room}", get(room))
+        .route("/api/reload", post(reload))
+        .fallback(|| async { not_found("no such page") })
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
+        .with_state(app)
+}
+
+const INDEX: &str = include_str!("assets/index.html");
+const APP_JS: &str = include_str!("assets/app.js");
+const STYLE: &str = include_str!("assets/style.css");
+
+fn asset(ty: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, format!("{ty}; charset=utf-8")),
+            (header::CACHE_CONTROL, "no-cache".to_string()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn ok(v: Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(v)).into_response()
+}
+
+fn not_found(what: impl Into<String>) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({"error": what.into()})),
+    )
+        .into_response()
+}
+
+fn found(v: Option<Value>, what: impl FnOnce() -> String) -> Response {
+    match v {
+        Some(v) => ok(v),
+        None => not_found(what()),
+    }
+}
+
+type Q = Query<HashMap<String, String>>;
+
+async fn meta(State(a): State<Shared>) -> Response {
+    ok(a.world().meta())
+}
+
+async fn search(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().search(q.get("q").map_or("", String::as_str)))
+}
+
+async fn items(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().item_list(&q))
+}
+
+async fn item(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().item(n), || format!("no item {n}"))
+}
+
+async fn monsters(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().monster_list(&q))
+}
+
+async fn monster(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().monster(n), || format!("no monster {n}"))
+}
+
+async fn maps(State(a): State<Shared>) -> Response {
+    ok(a.world().map_list())
+}
+
+async fn map_rooms(State(a): State<Shared>, Path(map): Path<i64>, Query(q): Q) -> Response {
+    found(a.world().map_rooms(map, &q), || format!("no map {map}"))
+}
+
+async fn room(State(a): State<Shared>, Path((map, room)): Path<(i64, i64)>) -> Response {
+    found(a.world().room((map, room)), || {
+        format!("no room {map}/{room}")
+    })
+}
+
+async fn reload(State(a): State<Shared>) -> Response {
+    match a.reload().await {
+        Ok(()) => ok(a.world().meta()),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+/// The host part of a `Host` header, lower case: `[::1]:8470` is `::1`.
+fn host_name(host: &str) -> String {
+    let host = host.trim();
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':')
+            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host, |(h, _)| h)
+    };
+    name.to_ascii_lowercase()
+}
+
+/// Every request: the `Host` must be one the page answers to, and a POST must come from
+/// the page itself (its `Origin`, when the browser sends one, is this host).
+async fn guard(
+    State(app): State<Shared>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let headers = req.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if let Some(allowed) = &app.hosts
+        && !allowed.contains(&host_name(host))
+    {
+        return (
+            StatusCode::MISDIRECTED_REQUEST,
+            format!(
+                "smt serve doesn't answer to the name {:?}\n",
+                host_name(host)
+            ),
+        )
+            .into_response();
+    }
+    if req.method() == axum::http::Method::POST {
+        let origin_ok = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|o| {
+                o.split_once("://")
+                    .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host))
+            });
+        if !origin_ok {
+            return (StatusCode::FORBIDDEN, "cross-site request refused\n").into_response();
+        }
+    }
+    next.run(req).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_names_without_ports() {
+        assert_eq!(host_name("LocalHost:8470"), "localhost");
+        assert_eq!(host_name("[::1]:8470"), "::1");
+        assert_eq!(host_name("127.0.0.1"), "127.0.0.1");
+    }
+
+    #[test]
+    fn loopback_answers_to_this_machine_only() {
+        let lo: SocketAddr = "127.0.0.1:8470".parse().unwrap();
+        assert!(hosts_for(&lo).unwrap().contains(&"localhost".to_string()));
+        let any: SocketAddr = "0.0.0.0:8470".parse().unwrap();
+        assert!(hosts_for(&any).is_none());
+    }
+}

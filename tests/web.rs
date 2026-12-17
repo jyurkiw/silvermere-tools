@@ -1,0 +1,324 @@
+//! `smt serve`: the JSON API, called in-process against a seeded world, with and without a
+//! MudPlay set.
+
+mod common;
+use common::{V, World, world};
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use silvermere_tools::db::Db;
+use silvermere_tools::web::{App, router};
+use tower::ServiceExt;
+
+/// A small world: a longsword sold in a shop room and carried by a mercenary, whose lair is
+/// north of the shop; a stock room east of the lair; a character with secrets.
+async fn armoury() -> World {
+    let w = world().await;
+    w.insert(
+        "items",
+        &[
+            ("number", V::I(64)),
+            ("name", V::T("longsword")),
+            ("item_type", V::I(1)),
+            ("mindmg", V::I(3)),
+            ("maxdmg", V::I(12)),
+            ("cost", V::I(12)),
+            ("currency", V::I(2)),
+            ("weight", V::I(90)),
+            ("charges", V::I(-1)),
+        ],
+    )
+    .await;
+    w.insert(
+        "shops",
+        &[
+            ("number", V::I(5)),
+            ("name", V::T("Sword Shop")),
+            ("markup", V::I(100)),
+        ],
+    )
+    .await;
+    w.insert(
+        "shop_items",
+        &[
+            ("shop", V::I(5)),
+            ("slot", V::I(0)),
+            ("item", V::I(64)),
+            ("maxqty", V::I(32)),
+        ],
+    )
+    .await;
+    w.insert(
+        "shop_stock",
+        &[("shop_id", V::I(5)), ("slot", V::I(0)), ("qty", V::I(29))],
+    )
+    .await;
+    w.insert(
+        "monsters",
+        &[
+            ("number", V::I(20)),
+            ("name", V::T("mercenary")),
+            ("exp", V::I(50)),
+            ("level", V::I(3)),
+            ("maxhp", V::I(40)),
+        ],
+    )
+    .await;
+    w.insert(
+        "monster_items",
+        &[
+            ("monster", V::I(20)),
+            ("slot", V::I(0)),
+            ("item", V::I(64)),
+            ("pct", V::I(50)),
+        ],
+    )
+    .await;
+    for (room, name, cols) in [
+        (
+            1,
+            "Helfgrim's Blades",
+            vec![("room_type", V::I(1)), ("shopnum", V::I(5))],
+        ),
+        (
+            2,
+            "Mercenary Camp",
+            vec![
+                ("room_type", V::I(3)),
+                ("genmonster", V::I(20)),
+                ("maxmonsters", V::I(2)),
+            ],
+        ),
+        (3, "Quiet Lane", vec![]),
+    ] {
+        let mut all = vec![
+            ("map", V::I(1)),
+            ("room", V::I(room)),
+            ("name", V::T(name)),
+            ("desc0", V::T("A room.")),
+        ];
+        all.extend(cols);
+        w.insert("rooms", &all).await;
+    }
+    let shop = w
+        .int("SELECT id FROM rooms WHERE map = 1 AND room = 1")
+        .await;
+    w.insert(
+        "room_exits",
+        &[
+            ("room_id", V::I(shop)),
+            ("slot", V::I(0)),
+            ("direction", V::I(0)),
+            ("target", V::I(2)),
+        ],
+    )
+    .await;
+    w.character(
+        "Tess",
+        "Quill",
+        &[("suicpw", V::T("hunter2-suicide")), ("level", V::I(3))],
+    )
+    .await;
+    w
+}
+
+struct Client(axum::Router);
+
+impl Client {
+    async fn new(w: &World, set: Option<std::path::PathBuf>) -> Self {
+        let db = Db::open(w.db.url()).await.unwrap();
+        let app = App::new(db, "test".into(), set, None).await.unwrap();
+        Client(router(app))
+    }
+
+    async fn call(&self, req: Request<Body>) -> (StatusCode, String) {
+        let res = self.0.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (status, body) = self
+            .call(Request::get(path).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(status, StatusCode::OK, "GET {path}: {body}");
+        assert!(!body.contains("hunter2"), "a secret in GET {path}");
+        serde_json::from_str(&body).unwrap()
+    }
+
+    async fn status(&self, path: &str) -> StatusCode {
+        self.call(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .0
+    }
+}
+
+#[tokio::test]
+async fn an_item_shows_where_to_get_it() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    let list = c.get("/api/items?type=1&q=sword").await;
+    assert_eq!(list[0]["name"], "longsword");
+    assert_eq!(list[0]["dmg"], "3-12");
+    assert_eq!(c.get("/api/items?type=0").await, json!([]));
+
+    let item = c.get("/api/items/64").await;
+    assert_eq!(item["weapon"]["min"], 3);
+    assert_eq!(item["cost"]["value"], "12.00g");
+    let shop = &item["where"]["shops"][0];
+    assert_eq!(shop["shop"]["name"], "Sword Shop");
+    assert_eq!(shop["rooms"][0]["name"], "Helfgrim's Blades");
+    assert_eq!(shop["stock"], 29);
+    // 12 gold at a 100% markup, Charm 50: 24 * (110 - 10) / 100
+    assert_eq!(shop["price"], "24.00g");
+    let drop = &item["where"]["drops"][0];
+    assert_eq!(drop["monster"]["name"], "mercenary");
+    assert_eq!(drop["pct"], 50);
+    assert_eq!(item["raw"]["name"], "longsword");
+}
+
+#[tokio::test]
+async fn a_monster_shows_its_lairs_and_loot() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    let m = c.get("/api/monsters/20").await;
+    assert_eq!(m["xp"], 150);
+    assert_eq!(m["carried"][0]["item"]["name"], "longsword");
+    assert_eq!(m["lairs"][0]["room"], 2);
+    let list = c.get("/api/monsters?lair=1").await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn rooms_from_the_database_without_a_set() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["rooms_from"]["kind"], "database");
+    assert_eq!(c.get("/api/maps").await[0]["rooms"], 3);
+    let shop = c.get("/api/rooms/1/1").await;
+    assert_eq!(shop["shop"]["name"], "Sword Shop");
+    assert_eq!(shop["exits"][0]["dir"], "north");
+    assert_eq!(shop["exits"][0]["to"]["name"], "Mercenary Camp");
+    assert_eq!(shop["description"][0], "A room.");
+    let camp = c.get("/api/rooms/1/2").await;
+    assert_eq!(camp["lair"]["monsters"][0]["name"], "mercenary");
+    assert_eq!(camp["linked_from"][0]["room"]["room"], 1);
+}
+
+#[tokio::test]
+async fn rooms_from_a_set_hide_the_mods() {
+    let w = armoury().await;
+    let dir = tempfile::tempdir().unwrap();
+    let room = |m: i64, r: i64, name: &str, lair: &str, n: &str, e: &str| {
+        json!({"Map Number": m, "Room Number": r, "Name": name, "Light": 0, "Shop": 0,
+               "NPC": 0, "CMD": 0, "Spell": 0, "Lair": lair, "Delay": 5, "Placed": "64,\u{0}",
+               "N": n, "S": "0", "E": e, "W": "0", "NE": "0", "NW": "0", "SE": "0",
+               "SW": "0", "U": "0", "D": "0"})
+    };
+    let rooms = json!([
+        room(1, 1, "Helfgrim's Blades", "\u{0}", "1/2", "0"),
+        room(
+            1,
+            2,
+            "Mercenary Camp",
+            "(Max 2): 20,[1-1-5-2]",
+            "0",
+            "9/9 (Door)"
+        ),
+        room(1, 3, "Quiet Lane", "\u{0}", "0", "0"),
+        room(9, 9, "A Mod's Meadow", "\u{0}", "0", "0"),
+    ]);
+    std::fs::write(dir.path().join("Rooms.json"), rooms.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("Lairs.json"),
+        json!([{"GroupIndex": "1-1-5", "AvgExp": 150}]).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Info.json"),
+        json!([{"Custom": "test set"}]).to_string(),
+    )
+    .unwrap();
+    let c = Client::new(&w, Some(dir.path().to_path_buf())).await;
+    let meta = c.get("/api/meta").await;
+    assert_eq!(meta["rooms_from"]["kind"], "set");
+    assert_eq!(meta["counts"]["rooms"], 3);
+    assert_eq!(c.status("/api/rooms/9/9").await, StatusCode::NOT_FOUND);
+    let camp = c.get("/api/rooms/1/2").await;
+    assert_eq!(
+        camp["exits"],
+        json!([]),
+        "the exit to the mod's room is hidden"
+    );
+    assert_eq!(camp["lair"]["group"]["AvgExp"], 150);
+    assert_eq!(camp["lair"]["monsters"][0]["name"], "mercenary");
+    assert_eq!(camp["description"][0], "A room.");
+    let item = c.get("/api/items/64").await;
+    assert_eq!(item["where"]["placed"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_unreadable_set_falls_back_to_the_database() {
+    let w = armoury().await;
+    let c = Client::new(&w, Some("no/such/set".into())).await;
+    let meta = c.get("/api/meta").await;
+    assert_eq!(meta["rooms_from"]["kind"], "database");
+    assert!(meta["rooms_from"]["set_error"].is_string());
+    assert_eq!(meta["counts"]["rooms"], 3);
+}
+
+#[tokio::test]
+async fn search_finds_things_and_places() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    let hits = c.get("/api/search?q=merc").await;
+    let kinds: Vec<&str> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["monster", "room"]);
+    assert_eq!(
+        c.get("/api/search?q=1/3").await[0]["link"]["name"],
+        "Quiet Lane"
+    );
+}
+
+#[tokio::test]
+async fn missing_things_are_404_and_the_page_is_served() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    for p in [
+        "/api/items/9",
+        "/api/monsters/9",
+        "/api/rooms/1/99",
+        "/api/maps/7/rooms",
+        "/nope",
+    ] {
+        assert_eq!(c.status(p).await, StatusCode::NOT_FOUND, "{p}");
+    }
+    let (status, html) = c.call(Request::get("/").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("/app.js"));
+    assert_eq!(c.status("/app.js").await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn reload_reads_the_world_again() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    w.insert(
+        "items",
+        &[("number", V::I(65)), ("name", V::T("broadsword"))],
+    )
+    .await;
+    assert_eq!(c.status("/api/items/65").await, StatusCode::NOT_FOUND);
+    let (status, _) = c
+        .call(Request::post("/api/reload").body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(c.get("/api/items/65").await["name"], "broadsword");
+}

@@ -11,6 +11,7 @@ name = "smt"
 path = "src/main.rs"
 
 [dependencies]
+axum = "0.8.9"
 clap = { version = "4.6.7", features = ["derive"] }
 comfy-table = "7"
 dirs = "6"
@@ -19,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "any"] }
 thiserror = "2"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 toml = "1"
 # silvermere-lua's crates: the database (its pool, dialects and migrations), the game's
 # rules (coins, experience, alignment), its names (item types, room types) and its script
@@ -30,4 +31,5 @@ silvermere-script = { git = "https://github.com/jyurkiw/silvermere-lua", branch 
 silvermere-types = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
 
 [dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
 tempfile = "3"

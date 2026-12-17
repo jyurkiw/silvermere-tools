@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! smt (silvermere manipulation tools): one command line for looking at and changing a
 //! silvermere world's database.
 //!
@@ -17,6 +18,7 @@ pub mod monsters;
 pub mod mudplay;
 pub mod table;
 pub mod wealth;
+pub mod web;
 
 use cli::{CharacterAction, Cli, Command, ItemAction, MapAction, MonsterAction, SetWhat, View};
 
@@ -103,6 +105,26 @@ pub async fn run(cli: Cli) -> Result<String> {
                 verify: a.verify,
             };
             mudplay::build(&db, &options).await
+        }
+        Command::Serve(a) => {
+            let listen = match (a.listen, &cfg.web.listen) {
+                (Some(l), _) => l,
+                (None, Some(l)) => l.parse().map_err(|_| {
+                    Error::Config(format!(
+                        "[web] listen = {l:?} isn't an address and port, like \"127.0.0.1:8470\""
+                    ))
+                })?,
+                (None, None) => web::DEFAULT_LISTEN.parse().expect("a valid address"),
+            };
+            let options = web::Options {
+                listen,
+                set: a
+                    .mudplay_set
+                    .clone()
+                    .or_else(|| cfg.web.mudplay_set.clone()),
+                reload: a.reload.or(cfg.web.reload),
+            };
+            return web::serve(db, cfg.describe(), &options).await;
         }
     };
     finish(&db, out).await
