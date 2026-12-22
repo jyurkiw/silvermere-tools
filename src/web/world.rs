@@ -211,6 +211,9 @@ pub struct World {
     pub active_monsters: Table,
     pub messages: Table,
     pub characters: Table,
+    pub gangs: Table,
+    /// gang (lower case) → the gang house its members hold the deed of (`GH_*` code)
+    pub gang_houses: HashMap<String, i64>,
 
     pub item_ix: HashMap<i64, usize>,
     pub monster_ix: HashMap<i64, usize>,
@@ -308,6 +311,7 @@ impl World {
             active_monsters: t("active_monsters", "number").await?,
             messages: t("messages", "number").await?,
             characters: t("characters", "id").await?,
+            gangs: t("gangs", "id").await?,
             ..World::default()
         };
         let blocks = t("text_blocks", "number, part").await?;
@@ -318,6 +322,7 @@ impl World {
                 .push_str(r.s("text"));
         }
         w.index();
+        w.gang_houses = w.deed_holders(&t("character_inventory", "character_id, slot").await?);
         if let Some(dir) = assets {
             match load_help(dir) {
                 Ok(h) => w.help = h,
