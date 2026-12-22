@@ -134,6 +134,13 @@ fn opt_int(r: &AnyRow, col: &str) -> Result<Option<i64>> {
     Ok(r.try_get::<Option<i64>, _>(col)?)
 }
 
+/// The experience still needed for level `level` + 1, for the race and class experience
+/// percentages added (`modifier`), when `have` is held. Shared by the CLI and the web page.
+pub fn exp_to_next(level: i64, modifier: i64, have: u64) -> u64 {
+    let need = big_exp_total(new_calc_exp_needed(level as i16, modifier as i16));
+    need.saturating_sub(have)
+}
+
 fn full_row(r: &AnyRow) -> Result<Vec<String>> {
     let level = int(r, "level")?;
     let exp = BigExp {
@@ -144,10 +151,7 @@ fn full_row(r: &AnyRow) -> Result<Vec<String>> {
     // The experience for the next level, from the race's and class's percentages, as the
     // character sheet works it out; unknown without both.
     let to_next = match (opt_int(r, "class_exp")?, opt_int(r, "race_exp")?) {
-        (Some(c), Some(ra)) => {
-            let need = big_exp_total(new_calc_exp_needed(level as i16, (c + ra) as i16));
-            need.saturating_sub(have).to_string()
-        }
+        (Some(c), Some(ra)) => exp_to_next(level, c + ra, have).to_string(),
         _ => "?".into(),
     };
     let purse = Purse {
