@@ -7,7 +7,6 @@ use common::{V, World, world};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
-use silvermere_tools::db::Db;
 use silvermere_tools::web::{App, router};
 use tower::ServiceExt;
 
@@ -136,8 +135,11 @@ impl Client {
         set: Option<std::path::PathBuf>,
         assets: Option<std::path::PathBuf>,
     ) -> Self {
-        let db = Db::open(w.db.url()).await.unwrap();
-        let app = App::new(db, "test".into(), set, assets, None)
+        let target = w.web_target();
+        silvermere_tools::webdb::build("test", &target, w.scripts.as_deref())
+            .await
+            .unwrap();
+        let app = App::new(target, w.scripts.clone(), "test".into(), set, assets, None)
             .await
             .unwrap();
         Client(router(app))
@@ -1439,4 +1441,32 @@ async fn gangs_list_members_flags_and_house() {
     assert_eq!(ghosts["house"], Value::Null);
     assert_eq!(ghosts["members"], json!([]));
     assert_eq!(c.status("/api/gangs/999").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn meta_says_when_the_build_was_made_and_what_the_packs_did() {
+    let mut w = armoury().await;
+    w.scripts_with(&[
+        (
+            "packs/forge/pack.toml",
+            "name = \"forge\"\nversion = \"0.1.0\"\nrequires = \">=1\"\n",
+        ),
+        (
+            "packs/forge/forge.lua",
+            "sm.define.help{ words = 'forge', text = 'Hot.' }",
+        ),
+    ]);
+    let c = Client::new(&w, None).await;
+    let b = &c.get("/api/meta").await["build"];
+    assert!(b["built_at"].as_i64().unwrap() > 0);
+    assert_eq!(b["packs"], json!(["forge"]));
+    assert_eq!(b["pack_error"], Value::Null);
+
+    w.scripts_with(&[("packs/forge/forge.lua", "this isn't lua")]);
+    let c = Client::new(&w, None).await;
+    let b = &c.get("/api/meta").await["build"];
+    assert!(
+        b["pack_error"].as_str().unwrap().contains("forge.lua"),
+        "{b}"
+    );
 }

@@ -1501,7 +1501,7 @@ dependencies = [
 [[package]]
 name = "silvermere-db"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "jiff",
  "metrics",
@@ -1518,7 +1518,7 @@ dependencies = [
 [[package]]
 name = "silvermere-engine"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "jiff",
  "metrics",
@@ -1536,12 +1536,12 @@ dependencies = [
 [[package]]
 name = "silvermere-fsd"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 
 [[package]]
 name = "silvermere-rules"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "jiff",
  "rand",
@@ -1552,7 +1552,7 @@ dependencies = [
 [[package]]
 name = "silvermere-script"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "mlua",
  "serde",
@@ -1567,7 +1567,7 @@ dependencies = [
 [[package]]
 name = "silvermere-text"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "serde",
  "silvermere-types",
@@ -1602,7 +1602,7 @@ dependencies = [
 [[package]]
 name = "silvermere-types"
 version = "1.2.0"
-source = "git+https://github.com/jyurkiw/silvermere-lua?branch=main#ecdc33e19ecf7e27261ad7c062587884618b304e"
+source = "git+https://github.com/jyurkiw/silvermere-lua?branch=feat%2Fdefinition-origins#b36cc69a91dfff136e98742fe0979bd6c2e98e1f"
 dependencies = [
  "bitflags",
  "jiff",

@@ -125,11 +125,22 @@ function drawTabs(tab) {
 
 function drawMeta() {
   $('source').textContent = meta.source;
-  const at = new Date(meta.loaded_at * 1000);
+  const b = meta.build;
+  const at = new Date((b ? b.built_at : meta.loaded_at) * 1000);
+  const warn = $('packwarn');
+  warn.hidden = !(b && (b.pack_error || b.new_names));
+  if (b && b.pack_error) {
+    warn.textContent = 'Packs didn\'t run';
+    warn.title = `The world is shown without the packs:\n${b.pack_error}`;
+  } else if (b && b.new_names) {
+    warn.textContent = 'Pack numbers may differ';
+    warn.title = 'The packs name records ids.lock has no number for: start the server once, then reload';
+  }
   let rooms = '';
   if (meta.rooms_from.kind === 'set') rooms = ' · rooms from MudPlay set';
   else if (meta.rooms_from.set_error) rooms = ' · rooms from database (set unreadable)';
-  $('loaded').textContent = `loaded ${at.toLocaleTimeString()}${rooms}`;
+  const packs = b && b.packs.length ? ` · ${b.packs.length} pack${b.packs.length === 1 ? '' : 's'}` : '';
+  $('loaded').textContent = `built ${at.toLocaleTimeString()}${packs}${rooms}`;
   $('loaded').title = meta.rooms_from.kind === 'set'
     ? meta.rooms_from.path
     : meta.rooms_from.set_error || 'No MudPlay set given: rooms are from the database';
@@ -138,7 +149,7 @@ function drawMeta() {
 async function reload() {
   const b = $('reload');
   b.disabled = true;
-  b.textContent = 'Reading…';
+  b.textContent = 'Rebuilding…';
   try {
     meta = await api('reload', { method: 'POST' });
     cache.clear();

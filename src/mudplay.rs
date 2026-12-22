@@ -26,18 +26,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use silvermere_rules::rng::SeededRng;
-use silvermere_script::define::install;
-use silvermere_script::{
-    Budgets, IdLock, Kind, Limits, StockNames, Vm, WorldRecords, load_sources, read_packs,
-    script_files,
-};
 use silvermere_types::enums::{ExitType, MonsterAttackType, RoomType};
-use silvermere_types::records::{
-    Class, Exit, ExitParams, Item, KnownMonster, Message, Room, Shop, Spell, TextBlock,
-};
+use silvermere_types::records::{Exit, ExitParams, KnownMonster, Room};
 
 use crate::db::Db;
+use crate::packs::Records;
 use crate::{Error, Result};
 
 /// The tables an NMR export makes, as MudPlay names their files. Only these are copied:
@@ -48,9 +41,6 @@ const TABLES: [&str; 10] = [
 
 /// The exit columns, in the records' direction order.
 const DIRS: [&str; 10] = ["N", "S", "E", "W", "NE", "NW", "SE", "SW", "U", "D"];
-
-/// What the server gives the scripts at start, unless `[scripts]` says otherwise.
-const SCRIPT_MEMORY: usize = 64 << 20;
 
 /// What `smt mudplay-set` was asked.
 #[derive(Debug, Clone)]
@@ -66,18 +56,6 @@ pub struct Options {
     pub verify: bool,
 }
 
-/// The records the packs build on and change.
-struct World {
-    classes: Vec<Class>,
-    items: Vec<Item>,
-    shops: Vec<Shop>,
-    spells: Vec<Spell>,
-    text_blocks: Vec<TextBlock>,
-    messages: Vec<Message>,
-    rooms: Vec<Room>,
-    monsters: Vec<KnownMonster>,
-}
-
 /// Builds the set; what was done.
 pub async fn build(db: &Db, o: &Options) -> Result<String> {
     if same_folder(&o.base, &o.out) {
@@ -88,17 +66,7 @@ pub async fn build(db: &Db, o: &Options) -> Result<String> {
     let base_monsters = read_table(&o.base, "Monsters")?;
     let base_rooms = read_table(&o.base, "Rooms")?;
 
-    let r = db.repos();
-    let mut w = World {
-        classes: r.classes().all().await?,
-        items: r.items().all().await?,
-        shops: r.shops().all().await?,
-        spells: r.spells().all().await?,
-        text_blocks: r.text_blocks().all().await?,
-        messages: r.messages().all().await?,
-        rooms: r.rooms().all().await?,
-        monsters: r.monsters().all().await?,
-    };
+    let mut w = Records::read(db.repos()).await?;
     let stock_monsters: BTreeMap<i64, KnownMonster> = w
         .monsters
         .iter()
@@ -108,7 +76,8 @@ pub async fn build(db: &Db, o: &Options) -> Result<String> {
         w.rooms.iter().map(|r| (room_key(r), r.clone())).collect();
     let stock_cols = Names::of(&w);
 
-    let (scripts, new_names) = run_packs(&o.scripts, &mut w)?;
+    let ran = crate::packs::run(&o.scripts, &mut w)?;
+    let (scripts, new_names) = (ran.scripts, ran.new_names);
     let names = Names::of(&w);
 
     let mut out = Vec::new();
@@ -227,90 +196,6 @@ fn stock_monsters_vec(m: &BTreeMap<i64, KnownMonster>) -> Vec<KnownMonster> {
     m.values().cloned().collect()
 }
 
-/// Runs the packs in `dir` over `w` as the server does at start, and puts their records
-/// into it: how many scripts ran, and whether they named a record `ids.lock` has no
-/// number for.
-fn run_packs(dir: &Path, w: &mut World) -> Result<(usize, bool)> {
-    if !dir.is_dir() {
-        return Err(Error::Invalid(format!(
-            "{} isn't a folder: give the server's scripts folder (the one with `packs` and `ids.lock`)",
-            dir.display()
-        )));
-    }
-    let fail = |what: &str, e: String| Error::Invalid(format!("{what}:\n{e}"));
-    read_packs(dir).map_err(|p| fail("script packs can't run", p.join("\n")))?;
-    let mut sources = silvermere_script::pack::manifest_sources(dir);
-    for f in script_files(dir).map_err(|e| fail("reading the scripts", e.to_string()))? {
-        let text = std::fs::read_to_string(dir.join(&f))
-            .map_err(|e| fail(&format!("reading {f}"), e.to_string()))?;
-        sources.push((f, text));
-    }
-    let lock_path = dir.join("ids.lock");
-    let lock = match std::fs::read_to_string(&lock_path) {
-        Ok(text) => IdLock::parse(&text)
-            .map_err(|e| fail(&lock_path.display().to_string(), e.to_string()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => IdLock::default(),
-        Err(e) => return Err(fail(&lock_path.display().to_string(), e.to_string())),
-    };
-    let vm = Vm::new(Limits {
-        memory: SCRIPT_MEMORY,
-        budgets: Budgets::default(),
-    })
-    .map_err(|e| fail("starting the scripts", e.to_string()))?;
-    let collector = install(vm.lua(), lock, stock_names(w))
-        .map_err(|e| fail("starting the scripts", e.to_string()))?;
-    // the server's fixed seed, so a script's top level runs as it does at start
-    let mut rng = SeededRng::new(0);
-    load_sources(&vm, &sources, &mut rng)
-        .map_err(|e| fail("scripts failed to load", e.to_string()))?;
-    let (defs, lock) = collector
-        .finish()
-        .map_err(|e| fail("scripts failed to load", e.join("\n")))?;
-    defs.apply(WorldRecords {
-        classes: &mut w.classes,
-        items: &mut w.items,
-        shops: &mut w.shops,
-        spells: &mut w.spells,
-        text_blocks: &mut w.text_blocks,
-        messages: &mut w.messages,
-        rooms: &mut w.rooms,
-        monsters: &mut w.monsters,
-    })
-    .map_err(|e| fail("script definitions don't fit the world", e.join("\n")))?;
-    Ok((sources.len(), lock.changed()))
-}
-
-/// Every record's number and name, for `sm.stock` and for keeping new numbers clear (as
-/// the server's `script_world::stock_names`).
-fn stock_names(w: &World) -> StockNames {
-    let mut names = StockNames::default();
-    for c in &w.classes {
-        names.add(Kind::Class, i64::from(c.number.0), &c.name);
-    }
-    for i in &w.items {
-        names.add(Kind::Item, i64::from(i.number.0), &i.name);
-    }
-    for sh in &w.shops {
-        names.add(Kind::Shop, i64::from(sh.number.0), &sh.name);
-    }
-    for sp in &w.spells {
-        names.add(Kind::Spell, i64::from(sp.number.0), &sp.name);
-    }
-    for t in &w.text_blocks {
-        names.add(Kind::Text, i64::from(t.number.0), "");
-    }
-    for m in &w.messages {
-        names.add(Kind::Message, i64::from(m.number.0), "");
-    }
-    for r in &w.rooms {
-        names.add_room(r.key.map.0, r.key.room.0);
-    }
-    for m in &w.monsters {
-        names.add(Kind::Monster, i64::from(m.number.0), &m.name);
-    }
-    names
-}
-
 fn room_key(r: &Room) -> (i64, i64) {
     (i64::from(r.key.map.0), i64::from(r.key.room.0))
 }
@@ -322,7 +207,7 @@ struct Names {
 }
 
 impl Names {
-    fn of(w: &World) -> Names {
+    fn of(w: &Records) -> Names {
         Names {
             messages: w
                 .messages

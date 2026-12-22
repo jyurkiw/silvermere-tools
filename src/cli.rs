@@ -82,9 +82,13 @@ pub struct ServeArgs {
     /// over the configuration's `[web] assets`.
     #[arg(long, value_name = "DIR")]
     pub assets: Option<PathBuf>,
-    /// Read the world again every this many seconds, over `[web] reload` (0: never).
+    /// Rebuild the website database every this many seconds, over `[web] reload` (0: never).
     #[arg(long, value_name = "SECS")]
     pub reload: Option<u64>,
+    /// The server's scripts folder (with `packs` and `ids.lock`), over `[web] scripts`: its
+    /// packs are run into the website database.
+    #[arg(long, value_name = "DIR")]
+    pub scripts: Option<PathBuf>,
 }
 
 /// `smt mudplay-set`.

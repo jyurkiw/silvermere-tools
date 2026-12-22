@@ -43,8 +43,11 @@ With only one of `[sqlite]` and `[postgres]`, `database` can be left out.
 [web]
 listen = "127.0.0.1:8470"      # the default; "0.0.0.0:8470" opens it to other machines
 mudplay_set = 'C:\Users\me\AppData\Local\MudPlay\game data\silvermere'
-reload = 300                   # read the world again every 5 minutes
+reload = 300                   # rebuild the website database every 5 minutes
 assets = 'E:\repos\silvermere-lua\data\assets'   # the server's assets: WCCMMHLP.MSG, the help
+scripts = 'E:\repos\silvermere-lua\scripts'   # the server's scripts folder: its packs are shown too
+database = 'E:\silvermere\site.db'   # SQLite: the website database's file (default: <name>.web.db beside the live one)
+schema = "web"                 # PostgreSQL: the website database's schema in the live database
 ```
 
 | Option | |
@@ -141,12 +144,24 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 |---|---|
 | `--listen <addr:port>` | Where to listen, over `[web] listen`. The default, `127.0.0.1:8470`, is this machine only. On any other address anyone who can reach it can read the whole world, characters included: there's no sign-in. |
 | `--mudplay-set <dir>` | The Rooms tab's MudPlay set, over `[web] mudplay_set`. |
-| `--reload <secs>` | Read the world again this often, over `[web] reload`. |
+| `--reload <secs>` | Rebuild the website database this often, over `[web] reload`. |
+| `--scripts <dir>` | The server's scripts folder, the one with `packs` and `ids.lock`, over `[web] scripts`. Its packs are run into the website database. Without it the page shows the world without them. |
 | `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
 
-The world is read once when it starts, and again on the page's **Reload** button: what the server changed since shows up then. Fields that play changes (stock, copies in play, monsters alive, what's on the floor) are marked *live*, as of the last read.
+The page never reads the live database. `smt serve` builds a **website database** when it starts, and builds it again from scratch on the page's **Reload** button: what the server or the packs changed since shows up then. A build:
 
-The Rooms tab reads the rooms from a MudPlay set built with `smt mudplay-set`, which has the world as the server runs it and already puts exits and lairs into words. The mods' rooms are hidden for now: a room the database doesn't have is a mod's, and so is an exit to one. Room descriptions and what's in a room now still come from the database. With no set, or one that can't be read, the rooms come from the database.
+1. Copies silvermere's tables from the live database, all from one moment, so it's safe while the server runs. Account passwords, emails and suicide passwords are left out, and so are the sanctions, IP bans and event log.
+2. On PostgreSQL, copies each pack's own tables too, columns, keys and rows, into `web__<the pack's schema>`.
+3. Runs the packs over the copy, as the server does at start, and writes what they add and change. Which pack made or changed each record, and the record before and after, are kept in `web_origins` and `web_before`; the packs are in `web_packs` and the build in `web_build`.
+4. Puts the finished copy in place of the last one. If a build fails, the last one stays.
+
+On SQLite the website database is a file beside the live one. On PostgreSQL it's the schema `web` in the live database, so smt's user must be allowed to create schemas there (`GRANT CREATE ON DATABASE`). smt replaces the schemas `web`, `web_next` and those starting `web__` or `web_next__` on every build: keep nothing of your own in them.
+
+If the packs can't run, the page shows the world without them, with **Packs didn't run** at the top; rest the pointer on it for the reason.
+
+Fields that play changes (stock, copies in play, monsters alive, what's on the floor) are marked *live*, as of the last read.
+
+The Rooms tab reads the rooms from a MudPlay set built with `smt mudplay-set`, which has the world as the server runs it and already puts exits and lairs into words. A room the website database doesn't have, and an exit to one, is hidden: give `--scripts` to have the packs' rooms. Room descriptions and what's in a room now still come from the database. With no set, or one that can't be read, the rooms come from the database.
 
 The Map tab draws the rooms on a grid, north up, one floor at a time, laid out and coloured as MudPlay's map does it (lairs, shops, room spells, stairs; trapped, hidden, one-way and spell-casting exits). Drag to move and use the wheel to zoom. Click a room to pick it: the panel beside the map lists its exits, which pick their rooms on the map (up and down open the other floor), and **Open in Rooms tab** opens its page. The map stays where it was left, and the Map tab goes back to it. A room's page has a **Show on map** button that opens the map with that room picked and in the middle. Right-click a room for the exits that leave what's drawn (up, down, onto another map, or to a room the layout couldn't place) and go there; ctrl-click does the same at once when there's only one. Rest the pointer on a room for a card beside the sidebar with its map and room number, name, hidden exits, doors and locks, traps, the other exits that ask something of you, and the monsters it makes (links to their pages). The card gives each exit's numbers with the server's rules: a pick or bash succeeds on d100 under Picklocks or Strength plus the door's bonus; a hidden exit is found on d100 under Perception − 15; a trap is found on d100 under Traps (a spell trap never) and disarmed on d100 under Disarm. Traps have no difficulty of their own. The room's page shows the same under its exits. Each area is always laid out from the same room, so its picture doesn't change with the room asked for. Where the world doesn't lie flat, an exit is drawn dashed between rooms that can't sit side by side, or as a short stub to a room that couldn't be placed.
 

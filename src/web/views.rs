@@ -1229,10 +1229,29 @@ impl World {
     }
 
     /// `GET /api/meta`.
+    /// The build the snapshot was read from: when, from which scripts folder, the packs run
+    /// and why they didn't, if they didn't.
+    fn build_meta(&self) -> Value {
+        let Some(b) = self.build.iter().next() else {
+            return Value::Null;
+        };
+        let scripts = b.s("scripts");
+        let error = b.s("pack_error");
+        json!({
+            "built_at": b.i("built_at"),
+            "scripts": (!scripts.is_empty()).then_some(scripts),
+            "scripts_run": b.i("scripts_run"),
+            "new_names": b.i("new_names") != 0,
+            "pack_error": (!error.is_empty()).then_some(error),
+            "packs": self.web_packs.iter().map(|p| p.s("name")).collect::<Vec<_>>(),
+        })
+    }
+
     pub fn meta(&self) -> Value {
         json!({
             "loaded_at": self.loaded_at,
             "source": self.source,
+            "build": self.build_meta(),
             "rooms_from": match &self.set {
                 Some((path, info)) => json!({"kind": "set", "path": path, "info": info}),
                 None => json!({"kind": "database", "set_error": self.set_error}),
