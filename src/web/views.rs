@@ -385,12 +385,14 @@ impl World {
                     0 => json!({"kind": "room", "room": self.room_link((o.i("mapnum"), o.i("roomnum")))}),
                     1 => {
                         let who = o.s("userid");
-                        let name = self
+                        let found = self
                             .characters
                             .iter()
-                            .find(|c| c.s("userid").eq_ignore_ascii_case(who))
+                            .find(|c| c.s("userid").eq_ignore_ascii_case(who));
+                        let name = found
                             .map(|c| format!("{} {}", c.s("firstname"), c.s("lastname")).trim().to_string());
-                        json!({"kind": "character", "name": name.unwrap_or_else(|| who.to_string())})
+                        json!({"kind": "character", "name": name.unwrap_or_else(|| who.to_string()),
+                               "character": found.map(|c| self.character_link(c.i("id")))})
                     }
                     2 => {
                         let a = o.i("monnum");
@@ -1193,6 +1195,22 @@ impl World {
                 out.push(json!({"kind": kind, "hint": kind, "link": link(self, r.i("number"))}));
             }
         }
+        for c in self
+            .characters
+            .iter()
+            .filter(|c| {
+                matches(
+                    &crate::characters::full_name(c.s("firstname"), c.s("lastname")),
+                    Some(q),
+                )
+            })
+            .take(MAX)
+        {
+            out.push(
+                json!({"kind": "character", "hint": format!("level {}", c.i("level")),
+                            "link": self.character_link(c.i("id"))}),
+            );
+        }
         if num.is_none() {
             for r in self
                 .rooms
@@ -1230,6 +1248,7 @@ impl World {
                 "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
                 "orphan_spells": self.spells.len() - self.xref.spells_used.len(),
                 "shops": self.shops.iter().filter(|s| s.i("shop_type") != SHOP_GANG).count(),
+                "characters": self.characters.len(),
             },
             "enums": {
                 "item_types": CATEGORIES,
