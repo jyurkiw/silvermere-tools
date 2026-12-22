@@ -6,6 +6,7 @@
 'use strict';
 
 const TABS = [
+  { key: 'characters', label: 'Characters', count: 'characters' },
   { key: 'items', label: 'Items', count: 'items' },
   { key: 'monsters', label: 'Monsters', count: 'monsters' },
   { key: 'rooms', label: 'Rooms', count: 'rooms' },
@@ -16,9 +17,9 @@ const TABS = [
   { key: 'shops', label: 'Shops', count: 'shops' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Gangs', 'Help'];
+const LATER = ['Gangs', 'Help'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops', character: 'characters', gang: 'gangs' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -233,6 +234,21 @@ LISTS.shops = {
   shape: (rows) => rows.map((r) => ({ ...r, markup_pct: r.markup + '%' })),
 };
 
+// The characters, by name; the class and race filters take their numbers.
+LISTS.characters = {
+  url: (q) => 'characters?' + new URLSearchParams([...q].filter(([k]) => ['class', 'race', 'q'].includes(k))),
+  filters: (q) => `
+    <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
+    <select data-f="class" aria-label="Class"><option value="">Any class</option>${(cache.get('classes') || []).map((c) => `<option value="${c.id}"${String(c.id) === q.get('class') ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <select data-f="race" aria-label="Race"><option value="">Any race</option>${(cache.get('races') || []).map((c) => `<option value="${c.id}"${String(c.id) === q.get('race') ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['race', 'Race'], ['class', 'Class'], ['level', 'Lvl', 'n'], ['exp', 'Experience', 'n'], ['room', 'Room'], ['last_on', 'Last on', '', 'last_on_text'], ['gang', 'Gang']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, last_on_text: when(r.last_on) })),
+};
+
+// Unix seconds as a local date and time; 0 is never.
+const when = (s) => (s ? new Date(s * 1000).toLocaleString() : 'never');
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -245,6 +261,11 @@ async function drawList(tab, r) {
   const L = LISTS[tab];
   // the zone filter names the maps
   if (tab === 'shops' && !cache.get('maps')) cache.set('maps', await api('maps'));
+  // the character filters name the classes and races
+  if (tab === 'characters') {
+    if (!cache.get('classes')) cache.set('classes', await api('classes'));
+    if (!cache.get('races')) cache.set('races', await api('races'));
+  }
   const url = L.url(r.q);
   const fresh = el.dataset.url !== url || el.dataset.tab !== tab;
   if (fresh) {
@@ -431,7 +452,7 @@ const DETAILS = {
     const limited = v.limit > 0 ? dl([
       ['Copies allowed', num(v.limit)],
       ['In play', `${num(v.active)} ${live}`],
-      ['Where', w.owners.map((o) => o.kind === 'room' ? link(o.room) : o.kind === 'character' ? esc(o.name) : o.kind === 'monster' ? (o.monster ? link(o.monster) : 'a monster') + ` <span class="muted">(active #${o.active})</span>` : 'unknown').join('<br>') || null],
+      ['Where', w.owners.map((o) => o.kind === 'room' ? link(o.room) : o.kind === 'character' ? (o.character ? link(o.character) : esc(o.name)) : o.kind === 'monster' ? (o.monster ? link(o.monster) : 'a monster') + ` <span class="muted">(active #${o.active})</span>` : 'unknown').join('<br>') || null],
     ]) : '';
     const desc = [
       v.description.length && `<pre class="desc">${esc(v.description.join('\n'))}</pre>`,
@@ -640,6 +661,67 @@ const DETAILS = {
       ${card('Placed items', v.placed.length ? links(v.placed) : '')}
       ${card('Now', here ? here.replace('<dl>', `<dl><dt></dt><dd>${live}</dd>`) : '')}
       ${card('Leads here', v.linked_from.length ? v.linked_from.map((x) => `${link(x.room)} ${esc(x.dir)}`).join('<br>') : '')}
+    </div>${raw(v.raw)}`;
+  },
+
+  characters(v) {
+    const [sh, pr, eq, mg, mo, so, lo] = [v.sheet, v.progress, v.equipment, v.magic, v.money, v.social, v.location];
+    const sub = [v.sex, v.race && link(v.race), v.class && link(v.class), `level ${v.level}`, `#${v.id}`].filter(Boolean).join(' · ');
+    const of = ([a, b]) => `${num(a)} / ${num(b)}`;
+    const stats = table(['Stat', 'Base', 'Now'], sh.stats.map((s) => [esc(s.stat), num(s.base), num(s.now)]));
+    const vitals = dl([
+      ['Hit points', of(sh.hp)],
+      [sh.mana_label, sh.mana && of(sh.mana)],
+      ['Energy', of(sh.energy)],
+      ['Magic resistance', of(sh.mr)],
+      ['Weight', `${of(sh.weight)}${sh.encumbrance ? ` <span class="muted">(${sh.encumbrance}% encumbered)</span>` : ''}`],
+      ['AC bonus', sh.ac_bonus ? `${sh.ac_bonus > 0 ? '+' : ''}${sh.ac_bonus}` : null],
+      ['DR bonus', sh.dr_bonus ? `${sh.dr_bonus > 0 ? '+' : ''}${sh.dr_bonus}` : null],
+    ]);
+    const skills = table(['Skill', 'Value'], sh.skills.map((s) => [esc(s.skill), num(s.value)]));
+    const progress = dl([
+      ['Experience', num(pr.exp)],
+      ['To next level', pr.exp_to_next == null ? '<span class="muted">unknown: no such class or race</span>' : `${num(pr.exp_to_next)} <span class="muted">(at ${num(pr.exp_needed)})</span>`],
+      ['Lives', num(pr.lives)],
+      ['Character points', `${num(pr.cp)} unspent, ${num(pr.total_cp)} in all`],
+      ['Time played', esc(pr.played)],
+      ['Last on', pr.last_on ? when(pr.last_on) : 'never'],
+      ['Last death', pr.last_death ? when(pr.last_death) : 'never'],
+    ]);
+    const held = (xs) => xs.length
+      ? xs.map((x) => `${link(x.item)}${x.uses ? ` <span class="muted">(${x.uses} uses)</span>` : ''}`).join('<br>')
+      : '';
+    const worn = table(['Worn on', 'Item'], eq.worn.map((x) => [esc(x.slot), `${link(x.item)}${x.uses ? ` <span class="muted">(${x.uses} uses)</span>` : ''}`]));
+    const cast = table(['Spell', 'Value', 'Rounds left'], mg.in_effect.map((x) => [link(x.spell), num(x.value), num(x.rounds)]));
+    const banks = table(['Bank', 'Balance', 'Loan'], mo.banks.map((b) => [link(b.bank), esc(b.balance), esc(b.loan ?? 'none')]));
+    const d = so.description;
+    const r = so.registry;
+    const social = dl([
+      ['Gang', so.gang ? (so.gang.missing ? `${esc(so.gang.name)} <span class="muted">(no such gang)</span>` : link(so.gang)) : 'none'],
+      ['Title', v.title_text ? screen(v.title) : null],
+      ['Hair', esc(so.hair)],
+      ['Eyes', esc(so.eyes)],
+      ['Alignment', `${esc(so.alignment)} <span class="muted">(${num(so.evil)} evil points)</span>`],
+    ]);
+    const registry = r ? dl([
+      ['Age', r.age ? `${num(r.age)} <span class="muted">(set by hand)</span>` : '<span class="muted">worked out from time played</span>'],
+      ['Registry lines', r.has_lines ? screen(r.lines) : null],
+    ]) : '';
+    return `<h1>${esc(v.name)}</h1><p class="sub">${sub}</p><div class="cards">
+      ${card('Sheet', vitals + stats)}
+      ${card('Skills', skills)}
+      ${card('Progress', progress)}
+      ${card('Money', dl([['Carried', esc(mo.carried)]]) + (banks ? banks : ''))}
+      ${card('Equipment', dl([['Wielding', eq.weapon ? link(eq.weapon) : 'nothing']]) + worn, true)}
+      ${card(`Inventory (${eq.inventory.length})`, held(eq.inventory), true)}
+      ${card(`Key ring (${eq.keys.length})`, held(eq.keys), true)}
+      ${card('Spells in effect', cast ? `${cast}<p class="muted">Rounds left, ${live}.</p>` : '')}
+      ${card(`Spellbook (${mg.spellbook.length})`, mg.spellbook.length ? links(mg.spellbook) : '')}
+      ${card('Abilities', abilities(mg.abilities))}
+      ${card('Social', social + registry, true)}
+      ${d ? card('Description', `${screen(d.text)}<p class="muted">${d.approved ? 'Approved by a sysop' : 'Not yet approved'} · changed ${when(d.updated)}</p>`, true) : ''}
+      ${card('Location', `${link(lo.room)} <a class="button" href="${href('map', [lo.room.map, lo.room.room])}" title="Open the map with this room in the middle">Map</a>`
+        + (lo.trail.length ? `<h4>Recent rooms</h4>${lo.trail.map(link).join('<br>')}` : ''), true)}
     </div>${raw(v.raw)}`;
   },
 
