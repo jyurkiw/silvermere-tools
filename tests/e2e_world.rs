@@ -235,6 +235,38 @@ async fn seed(w: &World) {
         &[("level", V::I(3)), ("class", V::I(1)), ("race", V::I(1))],
     )
     .await;
+    // gangs: one with two members, one disbanded
+    for (name, leader, exp, created, members, flags) in [
+        ("Iron Wolves", "Bram", 125_000, 1_709_942_400, 2, 0),
+        ("Lost Ghosts", "Nobody", 40, 0, 0, 5),
+    ] {
+        w.insert(
+            "gangs",
+            &[
+                ("key", V::S(name.to_uppercase())),
+                ("name", V::T(name)),
+                ("exp", V::I(exp)),
+                ("leader", V::T(leader)),
+                ("created", V::I(created)),
+                ("members", V::I(members)),
+                ("flags", V::I(flags)),
+            ],
+        )
+        .await;
+    }
+    for (first, last, level) in [("Bram", "Ironside", 7), ("Wren", "Ashby", 4)] {
+        w.character(
+            first,
+            last,
+            &[
+                ("gang", V::T("Iron Wolves")),
+                ("level", V::I(level)),
+                ("class", V::I(1)),
+                ("race", V::I(1)),
+            ],
+        )
+        .await;
+    }
 }
 
 /// The set: the same rooms as the server would export them, with the way up to map 2.

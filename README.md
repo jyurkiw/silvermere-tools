@@ -156,6 +156,8 @@ The Shops tab lists the shops by zone (the map their rooms are on), type and nam
 
 On the map, a shop room's sidebar, hover card and right-click menu link to its shop.
 
+The Gangs tab lists the gangs by name or leader: name, leader, members, experience, date founded (UTC) and flags in words (disbanded, deleted at cleanup, hidden from the top gangs list, experience has overflowed). A gang's page lists its members (the characters whose gang it is, with level, class and race, each linked to the Characters tab), its flags, and its gang house. A gang has no house column: as the server does at its daily cleanup, a gang holds the house whose number is on a Gang House Deed carried by one of its members, and the page links the room or rooms set up as that house. Gang-house description files (`WCC*.HSE`) aren't shown yet.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development
