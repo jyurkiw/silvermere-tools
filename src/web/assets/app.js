@@ -14,11 +14,14 @@ const TABS = [
   { key: 'races', label: 'Races', count: 'races' },
   { key: 'spells', label: 'Spells', count: 'spells' },
   { key: 'shops', label: 'Shops', count: 'shops' },
+  { key: 'gangs', label: 'Gangs', count: 'gangs' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Help'];
 // Kinds with a page of their own, for links.
 const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops' };
+PAGES.gang = 'gangs';
+PAGES.character = 'characters';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -231,6 +234,15 @@ LISTS.shops = {
   cols: () => [['id', '#', 'n'], ['name', 'Name'], ['type', 'Type'], ['maps', 'Map'], ['room', 'Room'], ['sells', 'Sells', 'n'], ['buys', 'Buys', 'n'], ['markup', 'Markup', 'n', 'markup_pct']],
   key: (r) => [r.id],
   shape: (rows) => rows.map((r) => ({ ...r, markup_pct: r.markup + '%' })),
+};
+
+// Gangs: richest first; the leader links to their character page when there is one.
+LISTS.gangs = {
+  url: (q) => 'gangs?' + new URLSearchParams([...q].filter(([k]) => k === 'q')),
+  filters: (q) => `<input type="search" data-f="q" placeholder="Gang or leader…" value="${esc(q.get('q') || '')}">`,
+  cols: () => [['id', '#', 'n'], ['name', 'Name'], ['leader', 'Leader', '', 'leader_cell'], ['members', 'Members', 'n'], ['exp', 'Experience', 'n'], ['founded', 'Founded'], ['flags', 'Flags']],
+  key: (r) => [r.id],
+  shape: (rows) => rows.map((r) => ({ ...r, leader_cell: r.leader_link || r.leader, flags: chips(r.flags.map(esc)) })),
 };
 
 // The worn locations, each name once (the game's list repeats some), by first code.
@@ -669,6 +681,26 @@ const DETAILS = {
       ${card(`Buys (${v.buys.length})`, buys
         ? `<p class="muted">The shop buys only what its slots list, and pays at Charm 50.${onlyBuys ? ` ${onlyBuys} of these it never sells: their slots have no room on the shelf.` : ''}</p>${buys}`
         : '<span class="muted">Buys nothing.</span>', true)}
+    </div>${raw(v.raw)}`;
+  },
+  gangs(v) {
+    const sub = [`#${v.id}`, v.founded && `founded ${v.founded}`, `${num(v.members_recorded)} ${v.members_recorded === 1 ? 'member' : 'members'} recorded`].filter(Boolean).join(' · ');
+    const overflow = v.overexp || v.overflows ? ` <span class="muted">(+${num(v.overexp)} past the cap${v.overflows ? `, wrapped ${num(v.overflows)}×` : ''})</span>` : '';
+    const facts = dl([
+      ['Leader', v.leader_link ? link(v.leader_link) : esc(v.leader)],
+      ['Experience', num(v.exp) + overflow],
+      ['Founded', esc(v.founded)],
+      ['Flags', v.flags.length ? chips(v.flags.map(esc)) : '<span class="muted">none</span>'],
+    ]);
+    const h = v.house;
+    const house = h
+      ? `<p>${esc(h.name)}</p>${h.rooms.length ? h.rooms.map(link).join('<br>') : '<span class="muted">No room is set up as this house.</span>'}`
+      : '<span class="muted">The gang holds no gang house: none of its members carries a deed.</span>';
+    const members = table(['Member', 'Level', 'Class', 'Race', ''], v.members.map((m) => [link(m.character), num(m.level), link(m.class), link(m.race), m.leader ? '<span class="chip">leader</span>' : '']));
+    return `<h1>${esc(v.name)}</h1><p class="sub">${esc(sub)}</p><div class="cards">
+      ${card('Gang', facts)}
+      ${card('Gang house', house)}
+      ${card(`Members (${v.members.length})`, members || '<span class="muted">No character is in this gang.</span>', true)}
     </div>${raw(v.raw)}`;
   },
 };
