@@ -26,7 +26,13 @@ pub struct World {
     pub db: TestDb,
     _dir: tempfile::TempDir,
     pub config: PathBuf,
+    /// A scripts folder whose packs a build runs.
+    pub scripts: Option<PathBuf>,
+    /// This world's own website schema, on PostgreSQL.
+    web_schema: String,
 }
+
+static WEB_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A fresh world with no rows.
 pub async fn world() -> World {
@@ -34,10 +40,46 @@ pub async fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("smt.toml");
     std::fs::write(&config, config_for(db.url())).unwrap();
+    let n = WEB_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     World {
         db,
         _dir: dir,
         config,
+        scripts: None,
+        web_schema: format!("web_{}_{n}", std::process::id()),
+    }
+}
+
+impl World {
+    /// Where this world's website database is built: a file in its folder, or a schema of
+    /// its own.
+    pub fn web_target(&self) -> silvermere_tools::webdb::Target {
+        use silvermere_tools::webdb::Target;
+        let url = self.db.url();
+        match url.strip_prefix("sqlite:") {
+            Some(rest) => {
+                let live = rest.trim_start_matches("//").split('?').next().unwrap();
+                Target::Sqlite {
+                    path: self._dir.path().join("web.db"),
+                    live: PathBuf::from(live),
+                }
+            }
+            None => Target::Postgres {
+                url: url.to_string(),
+                schema: self.web_schema.clone(),
+            },
+        }
+    }
+
+    /// A scripts folder in this world's folder with `files` (paths under it, and their text).
+    pub fn scripts_with(&mut self, files: &[(&str, &str)]) {
+        let dir = self._dir.path().join("scripts");
+        for (path, text) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        self.scripts = Some(dir);
     }
 }
 

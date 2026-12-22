@@ -25,11 +25,11 @@ toml = "1"
 # silvermere-lua's crates: the database (its pool, dialects and migrations), the game's
 # rules (coins, experience, alignment), its names (item types, room types) and its script
 # packs' definitions (`smt mudplay-set` loads them over the world as the server does).
-silvermere-db = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
-silvermere-rules = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
-silvermere-text = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
-silvermere-script = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
-silvermere-types = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "main" }
+silvermere-db = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "feat/definition-origins" }
+silvermere-rules = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "feat/definition-origins" }
+silvermere-text = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "feat/definition-origins" }
+silvermere-script = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "feat/definition-origins" }
+silvermere-types = { git = "https://github.com/jyurkiw/silvermere-lua", branch = "feat/definition-origins" }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

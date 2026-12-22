@@ -75,6 +75,13 @@ pub struct Web {
     pub reload: Option<u64>,
     /// The server's assets folder (with `WCCMMHLP.MSG`, the help), for the classes' help.
     pub assets: Option<PathBuf>,
+    /// The server's scripts folder (with `packs` and `ids.lock`): its packs are run into the
+    /// website database. Without one the site shows the world without them.
+    pub scripts: Option<PathBuf>,
+    /// The website database's file, on SQLite: `<name>.web.db` beside the live one unless set.
+    pub database: Option<PathBuf>,
+    /// The website database's schema in the live database, on PostgreSQL: `web` unless set.
+    pub schema: Option<String>,
 }
 
 /// The file as written.
@@ -204,6 +211,36 @@ impl Config {
 }
 
 impl Config {
+    /// Where `smt serve` builds the website database (`crate::webdb`).
+    pub fn web_target(&self) -> Result<crate::webdb::Target> {
+        use crate::webdb::Target;
+        match self.backend {
+            Backend::Sqlite => {
+                let live = self
+                    .sqlite
+                    .as_ref()
+                    .ok_or_else(|| Error::Config("the configuration has no [sqlite] table".into()))?
+                    .path
+                    .clone();
+                let path = self
+                    .web
+                    .database
+                    .clone()
+                    .unwrap_or_else(|| Target::beside(&live));
+                if path == live {
+                    return Err(Error::Config(
+                        "[web] database is the live database: name another file".into(),
+                    ));
+                }
+                Ok(Target::Sqlite { path, live })
+            }
+            Backend::Postgres => Ok(Target::Postgres {
+                url: self.url()?,
+                schema: self.web.schema.clone().unwrap_or_else(|| "web".into()),
+            }),
+        }
+    }
+
     /// Which database, for showing: the SQLite file, or the PostgreSQL server and database
     /// (never the user or password).
     pub fn describe(&self) -> String {
@@ -361,6 +398,35 @@ password = "p@ss word"
         let c = apply(parse(BOTH).unwrap(), &cli(&["--pg"])).unwrap();
         assert_eq!(c.describe(), "postgres localhost:5432/silvermere");
         assert!(!c.describe().contains("p@ss"));
+    }
+
+    #[test]
+    fn the_website_database_is_beside_the_live_one_or_where_set() {
+        use crate::webdb::Target;
+        let live = std::env::temp_dir().join("smt-config-test.db");
+        std::fs::write(&live, b"").unwrap();
+        let text = format!("[sqlite]\npath = {:?}\n", live.display().to_string());
+        let c = apply(parse(&text).unwrap(), &cli(&[])).unwrap();
+        assert_eq!(
+            c.web_target().unwrap(),
+            Target::Sqlite {
+                path: live.with_file_name("smt-config-test.web.db"),
+                live: live.clone()
+            }
+        );
+        let same = format!("{text}[web]\ndatabase = {:?}\n", live.display().to_string());
+        let c = apply(parse(&same).unwrap(), &cli(&[])).unwrap();
+        assert!(c.web_target().is_err());
+        let pg = apply(
+            parse("[postgres]\nuser = \"u\"\n[web]\nschema = \"site\"").unwrap(),
+            &cli(&[]),
+        )
+        .unwrap();
+        assert!(matches!(
+            pg.web_target().unwrap(),
+            Target::Postgres { schema, .. } if schema == "site"
+        ));
+        let _ = std::fs::remove_file(live);
     }
 
     #[test]

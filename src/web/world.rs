@@ -298,6 +298,14 @@ pub struct World {
 
     pub xref: Xref,
 
+    /// The build this was read from (`web_build`'s row), and the site's tables about the
+    /// packs: the packs, where each record a pack touched came from, and those records
+    /// before and after.
+    pub build: Table,
+    pub web_packs: Table,
+    pub web_origins: Table,
+    pub web_before: Table,
+
     /// The Map tab's graph of the rooms, made when first asked for.
     pub map_graph: std::sync::OnceLock<super::map::Graph>,
     /// The Map tab's layouts, by the room each was laid out from.
@@ -362,6 +370,10 @@ impl World {
             help_topics: t("help_topics", "id").await?,
             actions: t("actions", "id").await?,
             action_texts: t("action_texts", "action_id, slot").await?,
+            build: t("web_build", "built_at").await?,
+            web_packs: t("web_packs", "load_order").await?,
+            web_origins: t("web_origins", "seq").await?,
+            web_before: t("web_before", "kind, \"key\"").await?,
             ..World::default()
         };
         let blocks = t("text_blocks", "number, part").await?;

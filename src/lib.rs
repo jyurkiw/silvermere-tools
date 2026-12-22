@@ -16,9 +16,11 @@ pub mod lookup;
 pub mod maps;
 pub mod monsters;
 pub mod mudplay;
+pub mod packs;
 pub mod table;
 pub mod wealth;
 pub mod web;
+pub mod webdb;
 
 use cli::{CharacterAction, Cli, Command, ItemAction, MapAction, MonsterAction, SetWhat, View};
 
@@ -124,8 +126,12 @@ pub async fn run(cli: Cli) -> Result<String> {
                     .or_else(|| cfg.web.mudplay_set.clone()),
                 reload: a.reload.or(cfg.web.reload),
                 assets: a.assets.clone().or_else(|| cfg.web.assets.clone()),
+                scripts: a.scripts.clone().or_else(|| cfg.web.scripts.clone()),
+                target: cfg.web_target()?,
             };
-            return web::serve(db, cfg.describe(), &options).await;
+            // the page reads only the website database
+            db.close().await;
+            return web::serve(cfg.describe(), &options).await;
         }
     };
     finish(&db, out).await

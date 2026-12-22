@@ -1,9 +1,11 @@
 //! `smt serve`: the world in a browser.
 //!
 //! One axum router: the page itself (HTML, CSS and JS built into the binary) at `/`, and
-//! a read-only JSON API at `/api`. Everything is served from a [`World`] snapshot read at
-//! start; `POST /api/reload` (the page's reload button) or `--reload <secs>` reads a new one
-//! and swaps it in, so the page keeps working while it reads.
+//! a read-only JSON API at `/api`. Everything is served from a [`World`] snapshot read from
+//! the website database ([`crate::webdb`]), never the live one. At start, and on
+//! `POST /api/reload` (the page's reload button) or every `--reload <secs>`, the website
+//! database is built again from scratch (the live database and the packs) and read; the new
+//! snapshot is swapped in, so the page keeps working while it builds.
 //!
 //! The design is `designs/web-frontend-design.md`.
 
@@ -49,11 +51,16 @@ pub struct Options {
     pub reload: Option<u64>,
     /// The server's assets folder, for the help.
     pub assets: Option<PathBuf>,
+    /// The server's scripts folder, whose packs are run into the website database.
+    pub scripts: Option<PathBuf>,
+    /// Where the website database is built.
+    pub target: crate::webdb::Target,
 }
 
 /// What the handlers share.
 pub struct App {
-    db: Db,
+    target: crate::webdb::Target,
+    scripts: Option<PathBuf>,
     source: String,
     set: Option<PathBuf>,
     assets: Option<PathBuf>,
@@ -66,18 +73,21 @@ pub struct App {
 type Shared = Arc<App>;
 
 impl App {
-    /// Reads the world and makes the app: the rooms from the MudPlay set `set`, the help from
-    /// the assets folder `assets`. `hosts`: the host names to answer to (`None` for any).
+    /// Reads the website database at `target` (as last built) and makes the app: the rooms
+    /// from the MudPlay set `set`, the help from the assets folder `assets`. `hosts`: the host
+    /// names to answer to (`None` for any).
     pub async fn new(
-        db: Db,
+        target: crate::webdb::Target,
+        scripts: Option<PathBuf>,
         source: String,
         set: Option<PathBuf>,
         assets: Option<PathBuf>,
         hosts: Option<Vec<String>>,
     ) -> Result<Shared> {
-        let world = World::load(&db, source.clone(), set.as_deref(), assets.as_deref()).await?;
+        let world = read(&target, &source, set.as_deref(), assets.as_deref()).await?;
         Ok(Arc::new(App {
-            db,
+            target,
+            scripts,
             source,
             set,
             assets,
@@ -92,19 +102,43 @@ impl App {
         self.world.read().expect("not poisoned").clone()
     }
 
-    /// Reads the world again and swaps it in.
-    pub async fn reload(&self) -> Result<()> {
+    /// Builds the website database again from scratch, reads it and swaps it in; what the
+    /// build did. A build that fails leaves the page as it was.
+    pub async fn reload(&self) -> Result<crate::webdb::Report> {
         let _one_at_a_time = self.reloading.lock().await;
-        let w = World::load(
-            &self.db,
-            self.source.clone(),
+        let report = build(&self.target, &self.source, self.scripts.as_deref()).await?;
+        let w = read(
+            &self.target,
+            &self.source,
             self.set.as_deref(),
             self.assets.as_deref(),
         )
         .await?;
         *self.world.write().expect("not poisoned") = Arc::new(w);
-        Ok(())
+        Ok(report)
     }
+}
+
+/// Builds the website database.
+async fn build(
+    target: &crate::webdb::Target,
+    source: &str,
+    scripts: Option<&std::path::Path>,
+) -> Result<crate::webdb::Report> {
+    crate::webdb::build(source, target, scripts).await
+}
+
+/// Reads the world from the website database at `target`; the database is closed after.
+async fn read(
+    target: &crate::webdb::Target,
+    source: &str,
+    set: Option<&std::path::Path>,
+    assets: Option<&std::path::Path>,
+) -> Result<World> {
+    let db = Db::open(&target.url()).await?;
+    let w = World::load(&db, source.to_string(), set, assets).await;
+    db.close().await;
+    w
 }
 
 /// The host names a listener on `addr` answers to: on a loopback address only the names of
@@ -119,8 +153,8 @@ pub fn hosts_for(addr: &SocketAddr) -> Option<Vec<String>> {
     })
 }
 
-/// `smt serve`: serves until stopped.
-pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
+/// `smt serve`: builds the website database, then serves until stopped.
+pub async fn serve(source: String, o: &Options) -> Result<String> {
     if !o.listen.ip().is_loopback() {
         eprintln!(
             "smt: listening on {}, which other machines can reach. The page has no sign-in: \
@@ -128,8 +162,21 @@ pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
             o.listen
         );
     }
+    eprintln!(
+        "smt: building the website database ({})",
+        o.target.describe()
+    );
+    match build(&o.target, &source, o.scripts.as_deref()).await {
+        Ok(r) => r.lines().iter().for_each(|l| eprintln!("smt: {l}")),
+        // an earlier build is better than none
+        Err(e) if o.target.exists().await.unwrap_or(false) => {
+            eprintln!("smt: the build failed: {e}; serving the last one");
+        }
+        Err(e) => return Err(e),
+    }
     let app = App::new(
-        db,
+        o.target.clone(),
+        o.scripts.clone(),
         source,
         o.set.clone(),
         o.assets.clone(),
@@ -144,8 +191,9 @@ pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
             tick.tick().await;
             loop {
                 tick.tick().await;
-                if let Err(e) = app.reload().await {
-                    eprintln!("smt: reload: {e}");
+                match app.reload().await {
+                    Ok(r) => r.lines().iter().for_each(|l| eprintln!("smt: {l}")),
+                    Err(e) => eprintln!("smt: rebuild: {e}"),
                 }
             }
         });
@@ -163,7 +211,6 @@ pub async fn serve(db: Db, source: String, o: &Options) -> Result<String> {
         })
         .await
         .map_err(|e| Error::Invalid(format!("serving: {e}")))?;
-    app.db.close().await;
     Ok(String::new())
 }
 
@@ -377,7 +424,7 @@ async fn map_at(State(a): State<Shared>, Path((map, room)): Path<(i64, i64)>) ->
 
 async fn reload(State(a): State<Shared>) -> Response {
     match a.reload().await {
-        Ok(()) => ok(a.world().meta()),
+        Ok(_) => ok(a.world().meta()),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(json!({"error": e.to_string()})),
