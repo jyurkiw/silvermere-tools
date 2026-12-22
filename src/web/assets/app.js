@@ -14,11 +14,12 @@ const TABS = [
   { key: 'races', label: 'Races', count: 'races' },
   { key: 'spells', label: 'Spells', count: 'spells' },
   { key: 'shops', label: 'Shops', count: 'shops' },
+  { key: 'help', label: 'Help', count: 'help' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
-const LATER = ['Characters', 'Gangs', 'Help'];
+const LATER = ['Characters', 'Gangs'];
 // Kinds with a page of their own, for links.
-const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops' };
+const PAGES = { item: 'items', monster: 'monsters', class: 'classes', race: 'races', spell: 'spells', shop: 'shops', help: 'help', social: 'help' };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -233,6 +234,20 @@ LISTS.shops = {
   shape: (rows) => rows.map((r) => ({ ...r, markup_pct: r.markup + '%' })),
 };
 
+// Help topics (what HELP takes) or, in their own section, the social actions. A search lists the
+// topics whose words match first, then those whose text does: `rank` sorts that way.
+LISTS.help = {
+  url: (q) => 'help?' + new URLSearchParams([...q].filter(([k]) => ['section', 'q'].includes(k))),
+  filters: (q) => `
+    <input type="search" data-f="q" placeholder="Topic or text…" value="${esc(q.get('q') || '')}">
+    <select data-f="section" aria-label="Section">
+      <option value="">Help topics</option>
+      <option value="socials"${q.get('section') === 'socials' ? ' selected' : ''}>Social actions</option></select>`,
+  cols: () => [['name', 'Topic'], ['rank', 'Match', '', 'match'], ['hint', '']],
+  key: (r) => [r.id],
+  sort: 'rank',
+};
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -269,7 +284,7 @@ async function drawList(tab, r) {
 
 function drawRows(cols, rows, tab, r) {
   const sel = r.parts.join('/');
-  const s = cols.find((c) => c[0] === sort.key) ? sort : { key: cols[0][0], up: true };
+  const s = cols.find((c) => c[0] === sort.key) ? sort : { key: (LISTS[tab] && LISTS[tab].sort) || cols[0][0], up: true };
   const sorted = [...rows].sort((a, b) => {
     const x = a[s.key], y = b[s.key];
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), undefined, { numeric: true });
@@ -641,6 +656,18 @@ const DETAILS = {
       ${card('Now', here ? here.replace('<dl>', `<dl><dt></dt><dd>${live}</dd>`) : '')}
       ${card('Leads here', v.linked_from.length ? v.linked_from.map((x) => `${link(x.room)} ${esc(x.dir)}`).join('<br>') : '')}
     </div>${raw(v.raw)}`;
+  },
+
+  help(v) {
+    if (v.kind === 'social') {
+      const texts = table(['When', 'Text'], v.texts.map((t) => [esc(t.who), screen(t.text)]));
+      return `<h1>${esc(v.name)}</h1><p class="sub">Social action</p><div class="cards">
+        ${card('Takes', v.targets.length ? chips(v.targets.map(esc)) : '<span class="muted">nothing: it is not an action</span>')}
+        ${card('Texts', texts ? `<p class="muted">Each <code>%s</code> is replaced by a name when the action is played.</p>${texts}` : '<span class="muted">No texts.</span>', true)}
+      </div>${raw(v.raw)}`;
+    }
+    return `<h1>${esc(v.name)}</h1><p class="sub">Help topic · #${v.id}</p>
+      <div class="solo">${card('Text', screen(v.text))}</div>${raw(v.raw)}`;
   },
 
   shops(v) {
