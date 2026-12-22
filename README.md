@@ -156,6 +156,8 @@ The Shops tab lists the shops by zone (the map their rooms are on), type and nam
 
 On the map, a shop room's sidebar, hover card and right-click menu link to its shop.
 
+The Help tab lists the game's help topics (the `help_topics` table) and, as a section of their own, its social actions. A search matches topic words first, then the text (the list says which, and shows the matching line for a text match). A topic's page shows its text as the game shows it, its colour codes drawn as coloured spans. A social action's page shows what it targets and each of its texts, by who sees it. The jump box finds topics and actions too. The help here is the database's; the `--assets` file only feeds the class and race pages.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development

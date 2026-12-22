@@ -235,6 +235,39 @@ async fn seed(w: &World) {
         &[("level", V::I(3)), ("class", V::I(1)), ("race", V::I(1))],
     )
     .await;
+    // help: two made-up topics (one with colour) and the end mark, a social action
+    for (words, text) in [
+        (
+            "Rest Sleep",
+            "Rest to heal.\r\n\x1b[1;31mCareful:\x1b[0m a sleeper is easy prey.\r\nUse {talk_char}rest.",
+        ),
+        ("Torches", "A lit torch shows the way. Rest by one."),
+        ("Help ?", "the end"),
+    ] {
+        w.insert(
+            "help_topics",
+            &[("words", V::T(words)), ("text", V::T(text))],
+        )
+        .await;
+    }
+    w.insert("actions", &[("name", V::T("bow")), ("targets", V::I(3))])
+        .await;
+    let bow = w.int("SELECT id FROM actions WHERE name = 'bow'").await;
+    for (slot, text) in [
+        (0, "You bow deeply."),
+        (2, "You bow to %s."),
+        (3, "\x1b[1;33m%s bows to you.\x1b[0m"),
+    ] {
+        w.insert(
+            "action_texts",
+            &[
+                ("action_id", V::I(bow)),
+                ("slot", V::I(slot)),
+                ("text", V::T(text)),
+            ],
+        )
+        .await;
+    }
 }
 
 /// The set: the same rooms as the server would export them, with the way up to map 2.
