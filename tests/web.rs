@@ -354,6 +354,173 @@ async fn shops_list_by_zone_with_what_they_sell_and_buy() {
 }
 
 #[tokio::test]
+async fn characters_list_and_show_their_sheet_gear_and_ties() {
+    use silvermere_rules::progression::{big_exp_total, new_calc_exp_needed};
+    let w = armoury().await;
+    w.insert(
+        "classes",
+        &[
+            ("number", V::I(1)),
+            ("name", V::T("Mage")),
+            ("exp", V::I(20)),
+            ("magery", V::I(5)),
+        ],
+    )
+    .await;
+    w.insert(
+        "races",
+        &[
+            ("number", V::I(2)),
+            ("name", V::T("Elf")),
+            ("exp", V::I(10)),
+        ],
+    )
+    .await;
+    w.insert(
+        "gangs",
+        &[
+            ("key", V::T("NIGHT OWLS")),
+            ("name", V::T("Night Owls")),
+            ("leader", V::T("Bram Stone")),
+        ],
+    )
+    .await;
+    let gang = w.int("SELECT id FROM gangs WHERE key = 'NIGHT OWLS'").await;
+    let bram = w
+        .character(
+            "Bram",
+            "Stone",
+            &[
+                ("level", V::I(4)),
+                ("class", V::I(1)),
+                ("race", V::I(2)),
+                ("exprem", V::I(1234)),
+                ("expbil", V::I(1)),
+                ("gang", V::T("night owls")),
+                ("evil", V::I(-100)),
+                ("hairlen", V::I(1)),
+                ("haircol", V::I(6)),
+                ("eyecol", V::I(3)),
+                ("map", V::I(1)),
+                ("room", V::I(1)),
+                ("weapon", V::I(64)),
+                ("maxmana", V::I(9)),
+                ("mana", V::I(5)),
+                ("gold", V::I(2)),
+                ("lastdate", V::I(1_700_000_000)),
+                ("suicpw", V::T("hunter2-too")),
+            ],
+        )
+        .await;
+    let account = w
+        .int(&format!(
+            "SELECT account_id FROM characters WHERE id = {bram}"
+        ))
+        .await;
+    for (table, cols) in [
+        (
+            "character_inventory",
+            vec![("slot", V::I(0)), ("item", V::I(64)), ("uses", V::I(3))],
+        ),
+        (
+            "character_worn",
+            vec![("slot", V::I(2)), ("item", V::I(64)), ("uses", V::I(0))],
+        ),
+        (
+            "character_trail",
+            vec![("slot", V::I(0)), ("map", V::I(1)), ("room", V::I(2))],
+        ),
+    ] {
+        let mut all = vec![("character_id", V::I(bram))];
+        all.extend(cols);
+        w.insert(table, &all).await;
+    }
+    w.insert(
+        "bank_books",
+        &[
+            ("account_id", V::I(account)),
+            ("userid", V::T("bram")),
+            ("bank", V::I(5)),
+            ("balance", V::I(25_000)),
+            ("loan", V::I(0)),
+        ],
+    )
+    .await;
+    w.insert(
+        "character_descriptions",
+        &[
+            ("account_id", V::I(account)),
+            ("text", V::T("Tall and \u{1b}[31mred\u{1b}[0m.")),
+            ("approved", V::I(1)),
+            ("updated", V::I(5)),
+        ],
+    )
+    .await;
+    let c = Client::new(&w, None).await;
+
+    let list = c.get("/api/characters").await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    let row = &c.get("/api/characters?q=bram").await[0];
+    assert_eq!(row["name"], "Bram Stone");
+    assert_eq!(row["class"]["name"], "Mage");
+    assert_eq!(row["race"]["name"], "Elf");
+    assert_eq!(row["exp"], 1_000_001_234u64);
+    assert_eq!(row["room"]["name"], "Helfgrim's Blades");
+    assert_eq!(row["gang"]["id"], gang, "the gang links by its id");
+    assert_eq!(row["last_on"], 1_700_000_000);
+    assert_eq!(
+        c.get("/api/characters?race=2")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        c.get("/api/characters?class=9")
+            .await
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let v = c.get(&format!("/api/characters/{bram}")).await;
+    assert_eq!(v["name"], "Bram Stone");
+    assert_eq!(
+        v["sheet"]["mana_label"], "Kai",
+        "a Kai class has kai, not mana"
+    );
+    let have = 1_000_001_234u64;
+    let need = big_exp_total(new_calc_exp_needed(4, 30));
+    assert_eq!(v["progress"]["exp_to_next"], need.saturating_sub(have));
+    assert_eq!(v["social"]["alignment"], "Good");
+    assert_eq!(v["social"]["hair"], "short blonde hair");
+    assert_eq!(v["social"]["eyes"], "pale-blue eyes");
+    assert_eq!(v["social"]["gang"]["name"], "Night Owls");
+    assert_eq!(v["equipment"]["weapon"]["name"], "longsword");
+    assert_eq!(v["equipment"]["worn"][0]["slot"], "Head");
+    assert_eq!(v["equipment"]["worn"][0]["item"]["name"], "longsword");
+    assert_eq!(v["equipment"]["inventory"][0]["uses"], 3);
+    assert_eq!(v["money"]["banks"][0]["bank"]["name"], "Sword Shop");
+    assert_eq!(v["location"]["room"]["name"], "Helfgrim's Blades");
+    assert_eq!(v["location"]["trail"][0]["name"], "Mercenary Camp");
+    // the description's colour code is drawn as a styled run, not shown as an escape
+    let line = &v["social"]["description"]["text"][0];
+    assert_eq!(line[1]["t"], "red");
+    assert_eq!(line[1]["fg"], 1);
+    assert!(!v.to_string().contains("\\u001b"));
+    assert!(v["raw"].get("suicpw").is_none(), "no suicide password");
+    assert_eq!(
+        c.status("/api/characters/9999").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(c.get("/api/meta").await["counts"]["characters"], 2);
+    let hits = c.get("/api/search?q=bram").await;
+    assert_eq!(hits[0]["kind"], "character");
+    assert_eq!(hits[0]["link"]["id"], bram);
+}
+
+#[tokio::test]
 async fn a_room_shows_what_guards_its_exits_and_what_it_makes() {
     let w = armoury().await;
     // a guard post: random mercenaries; east a door, south a trap, west a hidden way, up the
