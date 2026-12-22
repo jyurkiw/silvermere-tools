@@ -239,6 +239,8 @@ pub struct World {
     pub character_registries: Table,
     pub bank_books: Table,
     pub gangs: Table,
+    /// gang (lower case) → the gang house its members hold the deed of (`GH_*` code)
+    pub gang_houses: HashMap<String, i64>,
 
     pub item_ix: HashMap<i64, usize>,
     pub monster_ix: HashMap<i64, usize>,
@@ -360,6 +362,7 @@ impl World {
                 .push_str(r.s("text"));
         }
         w.index();
+        w.gang_houses = w.deed_holders(&w.character_inventory);
         if let Some(dir) = assets {
             match load_help(dir) {
                 Ok(h) => w.help = h,

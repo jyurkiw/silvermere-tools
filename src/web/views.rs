@@ -1244,6 +1244,7 @@ impl World {
                 "classes": self.classes.len(),
                 "help": self.help.len(),
                 "races": self.races.len(),
+                "gangs": self.gangs.len(),
                 "orphan_monsters": self.monsters.len() - self.xref.monsters_used.len(),
                 "spells": self.spells.iter().filter(|s| s.i("level") > 0).count(),
                 "orphan_spells": self.spells.len() - self.xref.spells_used.len(),

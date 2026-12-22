@@ -5,8 +5,9 @@ const rows = (page) => page.locator('#rows tbody tr');
 
 test('the list shows who they are and where, and filters by name, class and race', async ({ page }) => {
   await page.goto('/#/characters');
-  await expect(rows(page)).toHaveCount(1);
-  const tess = rows(page).first();
+  // Tess, and the two Iron Wolves the gangs seed adds
+  await expect(rows(page)).toHaveCount(3);
+  const tess = rows(page).filter({ hasText: 'Tess Quill' });
   await expect(tess).toContainText('Tess Quill');
   await expect(tess).toContainText('Elf');
   await expect(tess).toContainText('Mage');

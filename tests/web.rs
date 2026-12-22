@@ -1177,3 +1177,135 @@ async fn orphaned_monsters() {
     assert_eq!(golem["summoned"][0]["how"], "\"pull lever\" summons it");
     assert_eq!(golem["summoned"][0]["link"]["t"], "room");
 }
+
+#[tokio::test]
+async fn gangs_list_members_flags_and_house() {
+    let w = armoury().await;
+    // a deed for the Orange house (value 2), held by a gang member; its room
+    w.insert(
+        "items",
+        &[
+            ("number", V::I(95)),
+            ("name", V::T("orange house deed")),
+            ("item_type", V::I(2)),
+            ("weight", V::I(1)),
+            ("charges", V::I(-1)),
+        ],
+    )
+    .await;
+    w.insert(
+        "item_abilities",
+        &[
+            ("item", V::I(95)),
+            ("slot", V::I(0)),
+            ("ability", V::I(181)),
+            ("value", V::I(2)),
+        ],
+    )
+    .await;
+    w.insert(
+        "rooms",
+        &[
+            ("map", V::I(1)),
+            ("room", V::I(9)),
+            ("name", V::T("Orange House")),
+            ("ganghouse", V::I(2)),
+        ],
+    )
+    .await;
+    for (name, leader, exp, created, members, flags) in [
+        ("Iron Wolves", "bram", 125_000, 1_709_942_400, 2, 0),
+        ("Lost Ghosts", "Nobody", 40, 0, 0, 0x5),
+    ] {
+        w.insert(
+            "gangs",
+            &[
+                ("key", V::S(name.to_uppercase())),
+                ("name", V::T(name)),
+                ("exp", V::I(exp)),
+                ("leader", V::T(leader)),
+                ("created", V::I(created)),
+                ("members", V::I(members)),
+                ("flags", V::I(flags)),
+            ],
+        )
+        .await;
+    }
+    let mut bram = 0;
+    for (first, last, gang) in [
+        ("Bram", "Ironside", "iron wolves"),
+        ("Wren", "Ashby", "Iron Wolves"),
+    ] {
+        let id = w
+            .character(first, last, &[("gang", V::T(gang)), ("level", V::I(7))])
+            .await;
+        if first == "Wren" {
+            // the deed is in a member's pack, not the leader's
+            w.insert(
+                "character_inventory",
+                &[
+                    ("character_id", V::I(id)),
+                    ("slot", V::I(0)),
+                    ("item", V::I(95)),
+                ],
+            )
+            .await;
+        } else {
+            bram = id;
+        }
+    }
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["counts"]["gangs"], 2);
+
+    let list = c.get("/api/gangs").await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let wolves = &list[0];
+    assert_eq!(wolves["name"], "Iron Wolves");
+    assert_eq!(wolves["leader"], "bram");
+    assert_eq!(wolves["leader_link"]["t"], "character");
+    assert_eq!(wolves["leader_link"]["id"], bram);
+    assert_eq!(wolves["leader_link"]["name"], "Bram Ironside");
+    assert_eq!(wolves["members"], 2);
+    assert_eq!(wolves["exp"], 125_000);
+    assert_eq!(wolves["founded"], "2024-03-09");
+    assert_eq!(list[1]["leader_link"], Value::Null, "no such character");
+    assert_eq!(list[1]["founded"], "");
+    assert_eq!(
+        list[1]["flags"],
+        json!(["disbanded", "hidden from the top gangs list"])
+    );
+    assert_eq!(
+        c.get("/api/gangs?q=GHOST").await.as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        c.get("/api/gangs?q=bram").await.as_array().unwrap().len(),
+        1
+    );
+
+    let id = wolves["id"].as_i64().unwrap();
+    let g = c.get(&format!("/api/gangs/{id}")).await;
+    let members: Vec<&str> = g["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["character"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(members, ["Bram Ironside", "Wren Ashby"]);
+    assert_eq!(g["members"][0]["leader"], true);
+    assert_eq!(g["members"][1]["leader"], false);
+    assert_eq!(g["members"][1]["level"], 7);
+    assert_eq!(g["house"]["name"], "Orange Gang House");
+    assert_eq!(g["house"]["rooms"][0]["name"], "Orange House");
+    assert_eq!(g["house"]["rooms"][0]["room"], 9);
+    assert_eq!(g["flags"], json!([]));
+    assert!(g["raw"].is_object());
+
+    let ghosts = c
+        .get(&format!("/api/gangs/{}", list[1]["id"].as_i64().unwrap()))
+        .await;
+    assert_eq!(ghosts["house"], Value::Null);
+    assert_eq!(ghosts["members"], json!([]));
+    assert_eq!(c.status("/api/gangs/999").await, StatusCode::NOT_FOUND);
+}

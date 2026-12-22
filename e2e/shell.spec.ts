@@ -11,12 +11,12 @@ test('the header and tabs show the world', async ({ page }) => {
   await expect(page.locator('#source')).not.toBeEmpty();
   await expect(page.locator('#loaded')).toContainText('rooms from MudPlay set');
   const tabs = page.locator('#tabs');
-  for (const [label, count] of [['Items', '5'], ['Monsters', '2'], ['Rooms', '6'], ['Classes', '1'], ['Races', '1'], ['Spells', '2'], ['Shops', '2'], ['Characters', '1']]) {
+  for (const [label, count] of [['Items', '5'], ['Gangs', '2'], ['Monsters', '2'], ['Rooms', '6'], ['Classes', '1'], ['Races', '1'], ['Spells', '2'], ['Shops', '2'], ['Characters', '3']]) {
     await expect(tabs.getByRole('link', { name: `${label}${count}` })).toBeVisible();
   }
   await expect(tabs.getByRole('link', { name: 'Map' })).toBeVisible();
   // tabs not built yet are greyed text, not links
-  for (const later of ['Gangs', 'Help']) {
+  for (const later of ['Help']) {
     await expect(tabs.locator('span', { hasText: later })).toHaveAttribute('title', 'Not built yet');
   }
 });
