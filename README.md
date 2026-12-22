@@ -156,6 +156,8 @@ The Shops tab lists the shops by zone (the map their rooms are on), type and nam
 
 On the map, a shop room's sidebar, hover card and right-click menu link to its shop.
 
+The Characters tab lists every character (name, race, class, level, experience, room, last on, gang), filtered by name, class and race. A character's page has the sheet (stats base and now, hit points, mana or kai, energy, magic resistance, weight, skills), progress (experience and what's left to the next level, lives, character points, time played, last on and last death), money (coins carried, bank books), equipment (wielded weapon, worn items by slot, inventory with uses, key ring), magic (spellbook, spells in effect with rounds left, abilities), social (gang, title, hair, eyes, alignment from the evil points, the MajorMUD Plus description and registry) and place (the room, with a button to the map, and the recent rooms). Items, spells, class, race, rooms and the gang are links, and colour codes in titles and descriptions are drawn as colours. The suicide password, the account's password hash and its email are never read into the page. The total armour class and damage resistance aren't shown, only the bonuses the character has been given.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development
