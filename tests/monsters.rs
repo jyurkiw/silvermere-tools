@@ -6,14 +6,7 @@ use common::{V, World, world};
 async fn monster(w: &World, n: i64, name: &'static str, cols: &[(&str, V)]) {
     let mut all = vec![("number", V::I(n)), ("name", V::T(name))];
     for (c, v) in cols {
-        all.push((
-            c,
-            match v {
-                V::I(i) => V::I(*i),
-                V::T(s) => V::T(s),
-                V::S(s) => V::S(s.clone()),
-            },
-        ));
+        all.push((c, v.clone()));
     }
     w.insert("monsters", &all).await;
 }
@@ -28,14 +21,7 @@ async fn lair(w: &World, map: i64, room: i64, name: &'static str, cols: &[(&str,
         all.push(("room_type", V::I(3)));
     }
     for (c, v) in cols {
-        all.push((
-            c,
-            match v {
-                V::I(i) => V::I(*i),
-                V::T(s) => V::T(s),
-                V::S(s) => V::S(s.clone()),
-            },
-        ));
+        all.push((c, v.clone()));
     }
     w.insert("rooms", &all).await;
 }

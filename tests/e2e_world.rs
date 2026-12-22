@@ -309,7 +309,7 @@ async fn seed(w: &World) {
         &[
             ("account_id", V::I(account)),
             ("text", V::T("A \x1b[32mgreen-cloaked\x1b[0m mage.")),
-            ("approved", V::I(1)),
+            ("approved", V::B(true)),
             ("updated", V::I(1_700_000_000)),
         ],
     )

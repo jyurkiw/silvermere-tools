@@ -6,14 +6,7 @@ use common::{V, World, world};
 async fn item(w: &World, n: i64, name: &'static str, cols: &[(&str, V)]) {
     let mut all = vec![("number", V::I(n)), ("name", V::T(name))];
     for (c, v) in cols {
-        all.push((
-            c,
-            match v {
-                V::I(i) => V::I(*i),
-                V::T(s) => V::T(s),
-                V::S(s) => V::S(s.clone()),
-            },
-        ));
+        all.push((c, v.clone()));
     }
     w.insert("items", &all).await;
 }

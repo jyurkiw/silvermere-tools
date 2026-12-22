@@ -451,7 +451,7 @@ async fn characters_list_and_show_their_sheet_gear_and_ties() {
         &[
             ("account_id", V::I(account)),
             ("text", V::T("Tall and \u{1b}[31mred\u{1b}[0m.")),
-            ("approved", V::I(1)),
+            ("approved", V::B(true)),
             ("updated", V::I(5)),
         ],
     )
