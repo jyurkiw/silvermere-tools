@@ -241,6 +241,9 @@ pub struct World {
     pub gangs: Table,
     /// gang (lower case) → the gang house its members hold the deed of (`GH_*` code)
     pub gang_houses: HashMap<String, i64>,
+    pub help_topics: Table,
+    pub actions: Table,
+    pub action_texts: Table,
 
     pub item_ix: HashMap<i64, usize>,
     pub monster_ix: HashMap<i64, usize>,
@@ -248,6 +251,10 @@ pub struct World {
     pub class_ix: HashMap<i64, usize>,
     pub race_ix: HashMap<i64, usize>,
     pub shop_ix: HashMap<i64, usize>,
+    pub help_ix: HashMap<i64, usize>,
+    pub action_ix: HashMap<i64, usize>,
+    /// action → its `action_texts` rows, by slot
+    pub action_texts_of: HashMap<i64, Vec<usize>>,
     pub message_ix: HashMap<i64, usize>,
     pub monster_state_ix: HashMap<i64, usize>,
     pub class_abilities_of: HashMap<i64, Vec<usize>>,
@@ -352,6 +359,9 @@ impl World {
             character_registries: t("character_registries", "firstname").await?,
             bank_books: t("bank_books", "account_id, bank").await?,
             gangs: t("gangs", "id").await?,
+            help_topics: t("help_topics", "id").await?,
+            actions: t("actions", "id").await?,
+            action_texts: t("action_texts", "action_id, slot").await?,
             ..World::default()
         };
         let blocks = t("text_blocks", "number, part").await?;
@@ -394,6 +404,9 @@ impl World {
         self.class_ix = self.classes.by("number");
         self.race_ix = self.races.by("number");
         self.shop_ix = self.shops.by("number");
+        self.help_ix = self.help_topics.by("id");
+        self.action_ix = self.actions.by("id");
+        self.action_texts_of = self.action_texts.group("action_id");
         self.message_ix = self.messages.by("number");
         self.monster_state_ix = self.monster_state.by("monster_id");
         self.class_abilities_of = self.class_abilities.group("class");

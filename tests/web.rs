@@ -353,6 +353,136 @@ async fn shops_list_by_zone_with_what_they_sell_and_buy() {
     assert_eq!(c.get("/api/meta").await["counts"]["shops"], 1);
 }
 
+/// Made-up help topics and social actions (not the game's text).
+async fn add_help(w: &World) {
+    for (words, text) in [
+        (
+            "Rest Sleep",
+            "Rest to heal.\r\n\x1b[1;31mCareful:\x1b[0m a sleeper is easy prey.\r\nUse {talk_char}rest.",
+        ),
+        ("Torches", "A lit torch shows the way. Rest by one."),
+        ("Help ?", "the end"),
+    ] {
+        w.insert(
+            "help_topics",
+            &[("words", V::T(words)), ("text", V::T(text))],
+        )
+        .await;
+    }
+    w.insert("actions", &[("name", V::T("bow")), ("targets", V::I(3))])
+        .await;
+    let id = w.int("SELECT id FROM actions WHERE name = 'bow'").await;
+    for (slot, text) in [
+        (0, "You bow deeply."),
+        (2, "You bow to %s."),
+        (3, "\x1b[1;33m%s bows to you.\x1b[0m"),
+    ] {
+        w.insert(
+            "action_texts",
+            &[
+                ("action_id", V::I(id)),
+                ("slot", V::I(slot)),
+                ("text", V::T(text)),
+            ],
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn help_lists_topics_by_words_then_text_and_shows_colour_as_spans() {
+    let w = armoury().await;
+    add_help(&w).await;
+    let c = Client::new(&w, None).await;
+    let all = c.get("/api/help").await;
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), 2, "the end mark isn't a topic");
+    assert_eq!(all[0]["name"], "Rest Sleep");
+    assert_eq!(c.get("/api/meta").await["counts"]["help"], 2);
+
+    // the words first, then the text
+    let hits = c.get("/api/help?q=rest").await;
+    assert_eq!(hits[0]["name"], "Rest Sleep");
+    assert_eq!(hits[0]["match"], "topic");
+    assert_eq!(hits[1]["name"], "Torches");
+    assert_eq!(hits[1]["match"], "text");
+    assert_eq!(hits[1]["hint"], "A lit torch shows the way. Rest by one.");
+    assert_eq!(c.get("/api/help?q=zzz").await, json!([]));
+
+    let id = hits[0]["id"].as_i64().unwrap();
+    let topic = c.get(&format!("/api/help/{id}")).await;
+    assert_eq!(topic["name"], "Rest Sleep");
+    let lines = topic["text"].as_array().unwrap();
+    assert_eq!(lines.len(), 3, "\r\n is one line break");
+    assert_eq!(
+        lines[1][0],
+        json!({"t": "Careful:", "fg": 1, "bg": 0, "b": true})
+    );
+    assert_eq!(lines[2][0]["t"], "Use .rest.");
+    let json = topic["text"].to_string();
+    assert!(
+        !json.contains('\u{1b}') && !json.contains("[1;31m"),
+        "no raw escapes"
+    );
+    let end = hits.as_array().unwrap().len();
+    assert_eq!(end, 2);
+    let end_id = w
+        .int("SELECT id FROM help_topics WHERE words = 'Help ?'")
+        .await;
+    assert_eq!(
+        c.status(&format!("/api/help/{end_id}")).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(c.status("/api/help/404").await, StatusCode::NOT_FOUND);
+    assert_eq!(c.status("/api/help/x").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn social_actions_are_a_section_of_help() {
+    let w = armoury().await;
+    add_help(&w).await;
+    let c = Client::new(&w, None).await;
+    let list = c.get("/api/help?section=socials").await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["name"], "bow");
+    assert_eq!(list[0]["hint"], "nobody, a player");
+    let by_text = c.get("/api/help?section=socials&q=deeply").await;
+    assert_eq!(by_text[0]["match"], "text");
+    let id = list[0]["id"].as_str().unwrap().to_string();
+    let bow = c.get(&format!("/api/help/{id}")).await;
+    assert_eq!(bow["kind"], "social");
+    assert_eq!(bow["targets"], json!(["nobody", "a player"]));
+    let texts = bow["texts"].as_array().unwrap();
+    assert_eq!(texts.len(), 3);
+    assert_eq!(texts[2]["who"], "On a player: the target sees");
+    assert_eq!(texts[2]["text"][0][0]["fg"], 3);
+    assert_eq!(c.status("/api/help/s404").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn search_finds_help_topics_and_socials() {
+    let w = armoury().await;
+    add_help(&w).await;
+    let c = Client::new(&w, None).await;
+    let hits = c.get("/api/search?q=rest").await;
+    let hit = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "help")
+        .unwrap();
+    assert_eq!(hit["link"]["t"], "help");
+    assert_eq!(hit["link"]["name"], "Rest Sleep");
+    let bow = c.get("/api/search?q=bo").await;
+    assert!(
+        bow.as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["link"]["t"] == "social"
+                && h["link"]["id"].as_str().is_some_and(|i| i.starts_with('s')))
+    );
+}
+
 #[tokio::test]
 async fn characters_list_and_show_their_sheet_gear_and_ties() {
     use silvermere_rules::progression::{big_exp_total, new_calc_exp_needed};
@@ -867,7 +997,8 @@ async fn classes_and_races_show_their_help_screens() {
     )
     .unwrap();
     let c = Client::with(&w, None, Some(dir.path().to_path_buf())).await;
-    assert_eq!(c.get("/api/meta").await["counts"]["help"], 2);
+    // the Help tab counts the `help_topics` table, which this world leaves empty
+    assert_eq!(c.get("/api/meta").await["counts"]["help"], 0);
     let help = &c.get("/api/classes/12").await["help"];
     assert_eq!(
         help,

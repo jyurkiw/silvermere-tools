@@ -11,6 +11,7 @@ Playwright tests of `smt serve`, run headless in a browser of their own. Each sp
 | `shops.spec.ts` | shops by zone and type, sells and buys (buy-only items), links to rooms and the map |
 | `characters.spec.ts` | the character list and filters, a sheet's sections, gear and place links, colour codes drawn as colours |
 | `gangs.spec.ts` | the Gangs list (leader, members, founded, flags), a gang's members and flags |
+| `help.spec.ts` | help topics (words before text in a search, colour codes as spans), social actions, the jump box |
 | `map.spec.ts` | layout (north up), picking, the Rooms tab round trip, floors, the hover card, the context menu and ctrl-click to other maps, shop links, the colour switches, zoom and pan |
 
 ## Running
