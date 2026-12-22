@@ -13,10 +13,13 @@ use silvermere_db::pool::TestDb;
 use sqlx::{AssertSqlSafe, Row};
 
 /// A value for a seeded column.
+#[derive(Clone)]
 pub enum V {
     I(i64),
     T(&'static str),
     S(String),
+    /// A boolean column (TRUE or FALSE, which SQLite and Postgres both take).
+    B(bool),
 }
 
 pub struct World {
@@ -158,6 +161,7 @@ impl World {
                 V::I(i) => i.to_string(),
                 V::T(s) => format!("'{}'", s.replace('\'', "''")),
                 V::S(s) => format!("'{}'", s.replace('\'', "''")),
+                V::B(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
             });
         }
         let sql = format!(
@@ -197,14 +201,7 @@ impl World {
             ("lastname", V::S(last.to_string())),
         ];
         for (c, v) in cols {
-            all.push((
-                c,
-                match v {
-                    V::I(i) => V::I(*i),
-                    V::T(s) => V::T(s),
-                    V::S(s) => V::S(s.clone()),
-                },
-            ));
+            all.push((c, v.clone()));
         }
         self.insert("characters", &all).await;
         self.int(&format!(

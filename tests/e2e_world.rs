@@ -229,10 +229,89 @@ async fn seed(w: &World) {
         )
         .await;
     }
-    w.character(
-        "Tess",
-        "Quill",
-        &[("level", V::I(3)), ("class", V::I(1)), ("race", V::I(1))],
+    let tess = w
+        .character(
+            "Tess",
+            "Quill",
+            &[
+                ("level", V::I(3)),
+                ("class", V::I(1)),
+                ("race", V::I(1)),
+                ("title", V::T("\x1b[1;31mThe Red\x1b[0m")),
+                ("exprem", V::I(5000)),
+                ("lastdate", V::I(1_700_000_000)),
+                ("gang", V::T("Night Owls")),
+                ("evil", V::I(35)),
+                ("hairlen", V::I(2)),
+                ("haircol", V::I(3)),
+                ("eyecol", V::I(4)),
+                ("map", V::I(1)),
+                ("room", V::I(1)),
+                ("weapon", V::I(70)),
+                ("hp", V::I(18)),
+                ("maxhp", V::I(24)),
+                ("maxmana", V::I(20)),
+                ("mana", V::I(12)),
+                ("basstr", V::I(40)),
+                ("str", V::I(42)),
+                ("perception", V::I(15)),
+                ("lives", V::I(15)),
+                ("cp", V::I(2)),
+                ("totalcp", V::I(12)),
+                ("lifemins", V::I(1500)),
+                ("gold", V::I(3)),
+            ],
+        )
+        .await;
+    // a character's gear, magic, trail and description
+    let account = w
+        .int(&format!(
+            "SELECT account_id FROM characters WHERE id = {tess}"
+        ))
+        .await;
+    for (table, cols) in [
+        (
+            "character_inventory",
+            vec![("slot", V::I(0)), ("item", V::I(70)), ("uses", V::I(0))],
+        ),
+        (
+            "character_keys",
+            vec![("slot", V::I(0)), ("item", V::I(90)), ("uses", V::I(0))],
+        ),
+        (
+            "character_worn",
+            vec![("slot", V::I(11)), ("item", V::I(65)), ("uses", V::I(0))],
+        ),
+        (
+            "character_spellbook",
+            vec![("slot", V::I(0)), ("spell", V::I(1))],
+        ),
+        (
+            "character_spells_cast",
+            vec![
+                ("slot", V::I(0)),
+                ("spell", V::I(1)),
+                ("value", V::I(7)),
+                ("rounds", V::I(4)),
+            ],
+        ),
+        (
+            "character_trail",
+            vec![("slot", V::I(0)), ("map", V::I(1)), ("room", V::I(2))],
+        ),
+    ] {
+        let mut all = vec![("character_id", V::I(tess))];
+        all.extend(cols);
+        w.insert(table, &all).await;
+    }
+    w.insert(
+        "character_descriptions",
+        &[
+            ("account_id", V::I(account)),
+            ("text", V::T("A \x1b[32mgreen-cloaked\x1b[0m mage.")),
+            ("approved", V::B(true)),
+            ("updated", V::I(1_700_000_000)),
+        ],
     )
     .await;
     // gangs: one with two members, one disbanded

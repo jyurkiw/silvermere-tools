@@ -8,6 +8,7 @@
 //! The design is `designs/web-frontend-design.md`.
 
 pub mod ansi;
+pub mod characters;
 pub mod exits;
 pub mod gangs;
 pub mod help;
@@ -214,6 +215,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/spells/{n}", get(spell))
         .route("/api/shops", get(shops))
         .route("/api/shops/{n}", get(shop))
+        .route("/api/characters", get(characters))
+        .route("/api/characters/{n}", get(character))
         .route("/api/gangs", get(gangs))
         .route("/api/gangs/{id}", get(gang))
         .route("/api/help", get(help_list))
@@ -322,6 +325,14 @@ async fn shops(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn shop(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
     found(a.world().shop(n), || format!("no shop {n}"))
+}
+
+async fn characters(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().character_list(&q))
+}
+
+async fn character(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
+    found(a.world().character(n), || format!("no character {n}"))
 }
 
 async fn gangs(State(a): State<Shared>, Query(q): Q) -> Response {

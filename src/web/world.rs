@@ -163,6 +163,23 @@ pub struct Xref {
     pub active_of: HashMap<i64, Vec<usize>>,
 }
 
+/// The rows of the character tables, by character (or account).
+#[derive(Debug, Default)]
+pub struct CharacterRows {
+    pub ix: HashMap<i64, usize>,
+    pub inventory: HashMap<i64, Vec<usize>>,
+    pub keys: HashMap<i64, Vec<usize>>,
+    pub spellbook: HashMap<i64, Vec<usize>>,
+    pub worn: HashMap<i64, Vec<usize>>,
+    pub trail: HashMap<i64, Vec<usize>>,
+    pub abilities: HashMap<i64, Vec<usize>>,
+    pub spells_cast: HashMap<i64, Vec<usize>>,
+    /// account → its `bank_books` rows
+    pub banks: HashMap<i64, Vec<usize>>,
+    /// account → its `character_descriptions` row
+    pub descriptions: HashMap<i64, usize>,
+}
+
 /// The snapshot.
 #[derive(Debug, Default)]
 pub struct World {
@@ -211,6 +228,16 @@ pub struct World {
     pub active_monsters: Table,
     pub messages: Table,
     pub characters: Table,
+    pub character_inventory: Table,
+    pub character_keys: Table,
+    pub character_spellbook: Table,
+    pub character_worn: Table,
+    pub character_trail: Table,
+    pub character_abilities: Table,
+    pub character_spells_cast: Table,
+    pub character_descriptions: Table,
+    pub character_registries: Table,
+    pub bank_books: Table,
     pub gangs: Table,
     /// gang (lower case) → the gang house its members hold the deed of (`GH_*` code)
     pub gang_houses: HashMap<String, i64>,
@@ -248,6 +275,9 @@ pub struct World {
     pub item_races_of: HashMap<i64, Vec<usize>>,
     pub item_negates_of: HashMap<i64, Vec<usize>>,
     pub item_owners_of: HashMap<i64, Vec<usize>>,
+    /// character → its rows of each `character_*` table (inventory, keys, spellbook, worn,
+    /// trail, abilities, spells in effect), and of `bank_books` by account
+    pub character_rows: CharacterRows,
     pub monster_abilities_of: HashMap<i64, Vec<usize>>,
     pub monster_attacks_of: HashMap<i64, Vec<usize>>,
     pub monster_items_of: HashMap<i64, Vec<usize>>,
@@ -318,6 +348,16 @@ impl World {
             active_monsters: t("active_monsters", "number").await?,
             messages: t("messages", "number").await?,
             characters: t("characters", "id").await?,
+            character_inventory: t("character_inventory", "character_id, slot").await?,
+            character_keys: t("character_keys", "character_id, slot").await?,
+            character_spellbook: t("character_spellbook", "character_id, slot").await?,
+            character_worn: t("character_worn", "character_id, slot").await?,
+            character_trail: t("character_trail", "character_id, slot").await?,
+            character_abilities: t("character_abilities", "character_id, slot").await?,
+            character_spells_cast: t("character_spells_cast", "character_id, slot").await?,
+            character_descriptions: t("character_descriptions", "account_id").await?,
+            character_registries: t("character_registries", "firstname").await?,
+            bank_books: t("bank_books", "account_id, bank").await?,
             gangs: t("gangs", "id").await?,
             help_topics: t("help_topics", "id").await?,
             actions: t("actions", "id").await?,
@@ -332,7 +372,7 @@ impl World {
                 .push_str(r.s("text"));
         }
         w.index();
-        w.gang_houses = w.deed_holders(&t("character_inventory", "character_id, slot").await?);
+        w.gang_houses = w.deed_holders(&w.character_inventory);
         if let Some(dir) = assets {
             match load_help(dir) {
                 Ok(h) => w.help = h,
@@ -385,6 +425,18 @@ impl World {
         self.item_races_of = self.item_races.group("item");
         self.item_negates_of = self.item_negates.group("item");
         self.item_owners_of = self.item_ownership.group("itemnum");
+        self.character_rows = CharacterRows {
+            ix: self.characters.by("id"),
+            inventory: self.character_inventory.group("character_id"),
+            keys: self.character_keys.group("character_id"),
+            spellbook: self.character_spellbook.group("character_id"),
+            worn: self.character_worn.group("character_id"),
+            trail: self.character_trail.group("character_id"),
+            abilities: self.character_abilities.group("character_id"),
+            spells_cast: self.character_spells_cast.group("character_id"),
+            banks: self.bank_books.group("account_id"),
+            descriptions: self.character_descriptions.by("account_id"),
+        };
         self.monster_abilities_of = self.monster_abilities.group("monster");
         self.monster_attacks_of = self.monster_attacks.group("monster");
         self.monster_items_of = self.monster_items.group("monster");
