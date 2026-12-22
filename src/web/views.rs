@@ -1193,6 +1193,7 @@ impl World {
                 out.push(json!({"kind": kind, "hint": kind, "link": link(self, r.i("number"))}));
             }
         }
+        out.extend(self.help_hits(q, MAX));
         if num.is_none() {
             for r in self
                 .rooms
@@ -1224,7 +1225,7 @@ impl World {
                 "rooms": self.rooms.len(),
                 "maps": self.maps.len(),
                 "classes": self.classes.len(),
-                "help": self.help.len(),
+                "help": self.help_topics.iter().filter(|t| t.s("words") != "Help ?").count(),
                 "races": self.races.len(),
                 "gangs": self.gangs.len(),
                 "orphan_monsters": self.monsters.len() - self.xref.monsters_used.len(),

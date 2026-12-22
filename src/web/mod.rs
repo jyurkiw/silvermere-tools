@@ -10,6 +10,7 @@
 pub mod ansi;
 pub mod exits;
 pub mod gangs;
+pub mod help;
 pub mod map;
 pub mod mudset;
 pub mod raw;
@@ -215,6 +216,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/shops/{n}", get(shop))
         .route("/api/gangs", get(gangs))
         .route("/api/gangs/{id}", get(gang))
+        .route("/api/help", get(help_list))
+        .route("/api/help/{id}", get(help_topic))
         .route("/api/maps", get(maps))
         .route("/api/maps/{map}/rooms", get(map_rooms))
         .route("/api/rooms/{map}/{room}", get(room))
@@ -327,6 +330,14 @@ async fn gangs(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn gang(State(a): State<Shared>, Path(id): Path<i64>) -> Response {
     found(a.world().gang(id), || format!("no gang {id}"))
+}
+
+async fn help_list(State(a): State<Shared>, Query(q): Q) -> Response {
+    ok(a.world().help_list(&q))
+}
+
+async fn help_topic(State(a): State<Shared>, Path(id): Path<String>) -> Response {
+    found(a.world().help(&id), || format!("no help entry {id}"))
 }
 
 async fn maps(State(a): State<Shared>) -> Response {

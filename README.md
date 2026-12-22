@@ -158,6 +158,8 @@ On the map, a shop room's sidebar, hover card and right-click menu link to its s
 
 The Gangs tab lists the gangs by name or leader: name, leader, members, experience, date founded (UTC) and flags in words (disbanded, deleted at cleanup, hidden from the top gangs list, experience has overflowed). A gang's page lists its members (the characters whose gang it is, with level, class and race, each linked to the Characters tab), its flags, and its gang house. A gang has no house column: as the server does at its daily cleanup, a gang holds the house whose number is on a Gang House Deed carried by one of its members, and the page links the room or rooms set up as that house. Gang-house description files (`WCC*.HSE`) aren't shown yet.
 
+The Help tab lists the game's help topics (the `help_topics` table) and, as a section of their own, its social actions. A search matches topic words first, then the text (the list says which, and shows the matching line for a text match). A topic's page shows its text as the game shows it, its colour codes drawn as coloured spans. A social action's page shows what it targets and each of its texts, by who sees it. The jump box finds topics and actions too. The help here is the database's; the `--assets` file only feeds the class and race pages.
+
 Press `/` to jump to anything by name or number, or to a room as `map/room`.
 
 ## Development

@@ -10,6 +10,7 @@ Playwright tests of `smt serve`, run headless in a browser of their own. Each sp
 | `rooms.spec.ts` | maps and rooms, a room's exit rules and spawns, Show on map |
 | `shops.spec.ts` | shops by zone and type, sells and buys (buy-only items), links to rooms and the map |
 | `gangs.spec.ts` | the Gangs list (leader, members, founded, flags), a gang's members and flags |
+| `help.spec.ts` | help topics (words before text in a search, colour codes as spans), social actions, the jump box |
 | `map.spec.ts` | layout (north up), picking, the Rooms tab round trip, floors, the hover card, the context menu and ctrl-click to other maps, shop links, the colour switches, zoom and pan |
 
 ## Running

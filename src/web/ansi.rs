@@ -56,8 +56,11 @@ impl Screen {
                 22 => self.style.bold = false,
                 7 => (self.style.fg, self.style.bg) = (self.style.bg, self.style.fg),
                 30..=37 => self.style.fg = (p - 30) as u8,
+                // the bright colours some terminals take (aixterm): the bold half of 30-37
+                90..=97 => (self.style.fg, self.style.bold) = ((p - 90) as u8, true),
                 39 => self.style.fg = PLAIN.fg,
                 40..=47 => self.style.bg = (p - 40) as u8,
+                100..=107 => self.style.bg = (p - 100) as u8,
                 49 => self.style.bg = PLAIN.bg,
                 _ => {} // blink and the rest: no look of their own here
             }
@@ -158,6 +161,16 @@ mod tests {
                  {"t": "   x", "fg": 7, "bg": 0, "b": false}],
                 [{"t": "next!    y", "fg": 7, "bg": 0, "b": false}],
             ])
+        );
+    }
+
+    #[test]
+    fn bright_colour_codes_are_the_bold_colours() {
+        assert_eq!(
+            render("\x1b[91mred\x1b[0m \x1b[104mblue"),
+            json!([[{"t": "red", "fg": 1, "bg": 0, "b": true},
+                    {"t": " ", "fg": 7, "bg": 0, "b": false},
+                    {"t": "blue", "fg": 7, "bg": 4, "b": false}]])
         );
     }
 

@@ -11,12 +11,12 @@ test('the header and tabs show the world', async ({ page }) => {
   await expect(page.locator('#source')).not.toBeEmpty();
   await expect(page.locator('#loaded')).toContainText('rooms from MudPlay set');
   const tabs = page.locator('#tabs');
-  for (const [label, count] of [['Items', '5'], ['Gangs', '2'], ['Monsters', '2'], ['Rooms', '6'], ['Classes', '1'], ['Races', '1'], ['Spells', '2'], ['Shops', '2']]) {
+  for (const [label, count] of [['Items', '5'], ['Gangs', '2'], ['Monsters', '2'], ['Rooms', '6'], ['Classes', '1'], ['Races', '1'], ['Spells', '2'], ['Shops', '2'], ['Help', '2']]) {
     await expect(tabs.getByRole('link', { name: `${label}${count}` })).toBeVisible();
   }
   await expect(tabs.getByRole('link', { name: 'Map' })).toBeVisible();
   // tabs not built yet are greyed text, not links
-  for (const later of ['Characters', 'Help']) {
+  for (const later of ['Characters']) {
     await expect(tabs.locator('span', { hasText: later })).toHaveAttribute('title', 'Not built yet');
   }
 });
@@ -32,7 +32,7 @@ test('the items tab is the default and an unknown tab falls back to it', async (
 test('each tab is reached from the tab bar', async ({ page }) => {
   await page.goto('/');
   for (const [label, hash] of [['Monsters', '#/monsters'], ['Rooms', '#/rooms'], ['Classes', '#/classes'],
-    ['Races', '#/races'], ['Spells', '#/spells'], ['Shops', '#/shops'], ['Items', '#/items']]) {
+    ['Races', '#/races'], ['Spells', '#/spells'], ['Shops', '#/shops'], ['Help', '#/help'], ['Items', '#/items']]) {
     await page.locator('#tabs a', { hasText: label }).click();
     await expect(page).toHaveURL(new RegExp(`${hash}$`));
     await expect(page.locator('#tabs a.on')).toContainText(label);
