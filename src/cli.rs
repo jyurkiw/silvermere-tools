@@ -31,6 +31,22 @@ pub struct Cli {
     pub command: Command,
 }
 
+impl Command {
+    /// Whether it changes the game's database, which needs the server stopped.
+    pub fn changes(&self) -> bool {
+        match self {
+            Command::Character(c) => matches!(
+                c.action,
+                Some(CharacterAction::Add { .. } | CharacterAction::Set { .. })
+            ),
+            Command::Item { action } => {
+                matches!(action, ItemAction::Grant { .. } | ItemAction::Remove { .. })
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -89,6 +105,10 @@ pub struct ServeArgs {
     /// packs are run into the website database.
     #[arg(long, value_name = "DIR")]
     pub scripts: Option<PathBuf>,
+    /// Let the page change characters: their coins, bank balances and items. Only when it
+    /// listens to this machine alone, and each change needs the silvermere server stopped.
+    #[arg(long)]
+    pub edit: bool,
 }
 
 /// `smt mudplay-set`.

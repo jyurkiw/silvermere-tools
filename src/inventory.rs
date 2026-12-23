@@ -104,10 +104,74 @@ async fn carry(tx: &mut Tx, id: i64, delta: i64) -> Result<()> {
     Ok(())
 }
 
+/// An item as the server has it: a pack's own, or one a pack changed, isn't in the game's
+/// database as such.
+#[derive(Debug, Clone)]
+pub struct Thing {
+    pub number: i64,
+    pub name: String,
+    pub item_type: i64,
+    pub weight: i64,
+    pub charges: i64,
+    pub limit: i64,
+}
+
+/// Gives character `id` `count` copies of `thing`, by the rules of `smt item grant`. Call it
+/// under [`crate::edit::lock`].
+pub async fn give(db: &Db, thing: &Thing, id: i64, count: u32) -> Result<String> {
+    let mut tx = db.begin().await?;
+    let c = tx
+        .row(
+            "SELECT firstname, lastname, userid, nkeyslots FROM characters WHERE id = $1",
+            &[Arg::Int(id)],
+        )
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no character {id}")))?;
+    // a pack's item has no row to count its copies in, but each has its record
+    let active = match tx
+        .row(
+            "SELECT active AS n FROM items WHERE number = $1",
+            &[Arg::Int(thing.number)],
+        )
+        .await?
+    {
+        Some(r) => int(&r, "n")?,
+        None => {
+            let r = tx
+                .row(
+                    "SELECT count(*) AS n FROM item_ownership WHERE itemnum = $1",
+                    &[Arg::Int(thing.number)],
+                )
+                .await?
+                .expect("an aggregate row");
+            int(&r, "n")?
+        }
+    };
+    let p = Parties {
+        item: thing.number,
+        item_name: thing.name.clone(),
+        item_type: thing.item_type,
+        weight: thing.weight,
+        charges: thing.charges,
+        limit: thing.limit,
+        active,
+        character: id,
+        character_name: full_name(&text(&c, "firstname")?, &text(&c, "lastname")?),
+        userid: text(&c, "userid")?,
+        nkeyslots: int(&c, "nkeyslots")?,
+    };
+    add(tx, p, count).await
+}
+
 /// `smt item grant <item> <character> [count]`.
 pub async fn grant(db: &Db, item: &str, who: &str, count: u32) -> Result<String> {
     let mut tx = db.begin().await?;
     let p = parties(db, &mut tx, item, who).await?;
+    add(tx, p, count).await
+}
+
+/// Puts `count` copies into the pack or on the key ring, and keeps it.
+async fn add(mut tx: Tx, p: Parties, count: u32) -> Result<String> {
     let count = i64::from(count);
     if p.limit != 0 && p.active + count > p.limit {
         return Err(Error::Invalid(format!(

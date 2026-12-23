@@ -139,9 +139,17 @@ impl Client {
         silvermere_tools::webdb::build("test", &target, w.scripts.as_deref())
             .await
             .unwrap();
-        let app = App::new(target, w.scripts.clone(), "test".into(), set, assets, None)
-            .await
-            .unwrap();
+        let app = App::new(
+            target,
+            w.scripts.clone(),
+            "test".into(),
+            set,
+            assets,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         Client(router(app))
     }
 

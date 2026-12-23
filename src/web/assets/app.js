@@ -452,7 +452,128 @@ async function drawDetail(tab, r) {
   const back = `<a class="back" href="${href(tab, tab === 'rooms' ? [r.parts[0]] : [], r.q)}">← Back to the list</a>`;
   el.innerHTML = back + DETAILS[tab](v);
   el.scrollTop = 0;
+  if (tab === 'characters' && meta.edit) EDIT.draw(v);
 }
+
+// ------------------------------------------------------------------ editing (smt serve --edit)
+
+// A character's coins, bank balances and new items. The forms are filled from the game's own
+// database, not the page's snapshot, and say which one that is. The server's lock is what
+// keeps a change out of a running world; the warning is there whether or not it's running.
+const EDIT = {
+  COINS: ['copper', 'silver', 'gold', 'platinum', 'runic'],
+  MOST: 4294967295,
+  said: '',
+
+  async draw(v) {
+    const main = $('detail').querySelector('.cards');
+    const el = document.createElement('section');
+    el.className = 'edit';
+    el.setAttribute('aria-label', 'Edit');
+    main.before(el);
+    let f;
+    try {
+      f = await api(`edit/characters/${v.id}`);
+    } catch (e) {
+      el.innerHTML = `<p class="error">Can't edit: ${esc(e.message)}</p>`;
+      return;
+    }
+    const field = (name, label, value) =>
+      `<label>${label} <input type="number" name="${esc(name)}" min="0" max="${this.MOST}" step="1" required value="${value}"></label>`;
+    el.innerHTML = `
+      <p class="warning" role="note"><b>You can't make edits to a server that is running.</b> Stop it first.
+        Changes go to <code>${esc(f.database)}</code>, and there's no undo.</p>
+      <p class="said" role="status">${esc(this.said)}</p>
+      <div class="forms">
+        <form data-form="money"><h3>Money</h3>
+          <fieldset><legend>Carried</legend>${this.COINS.map((c) => field(c, c, f.money.coins[c])).join('')}</fieldset>
+          <fieldset><legend>In the bank, in copper</legend>
+            ${f.money.books.map((b, i) => field(`bank${i}`, esc(f.banks[i].name), b.balance)).join('')
+              || '<span class="muted">No bank books. A first deposit in the game opens one.</span>'}
+            ${f.money.books.length ? '<p class="muted">A gold crown is 100, a platinum piece 10,000 and a runic coin 1,000,000.</p>' : ''}
+          </fieldset>
+          <button>Save the money</button></form>
+        <form data-form="give"><h3>Give an item</h3>
+          <label>Item <input type="search" name="q" placeholder="Name or number…" autocomplete="off"></label>
+          <div class="found"></div>
+          <label>How many <input type="number" name="count" min="1" max="100" step="1" value="1" required></label>
+          <button disabled>Give it</button></form>
+      </div>`;
+    this.said = '';
+    this.money(el.querySelector('[data-form=money]'), v, f);
+    this.give(el.querySelector('[data-form=give]'), v);
+  },
+
+  // Sends a change; the page is drawn again when it was made.
+  async send(form, path, body) {
+    const say = form.closest('.edit').querySelector('.said');
+    const buttons = form.closest('.edit').querySelectorAll('button');
+    say.className = 'said';
+    say.textContent = 'Saving…';
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const r = await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      this.said = r.done + (r.stale ? ` It's in the database, but this page couldn't be brought up to date: ${r.stale}` : '');
+      cache.clear();
+      meta = await api('meta');
+      drawMeta();
+      render();
+    } catch (e) {
+      say.className = 'said error';
+      say.textContent = e.message;
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  },
+
+  money(form, v, f) {
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const was = f.money;
+      const n = (k) => Number(form.elements[k].value);
+      const now = {
+        coins: Object.fromEntries(this.COINS.map((c) => [c, n(c)])),
+        books: was.books.map((b, i) => ({ bank: b.bank, balance: n(`bank${i}`) })),
+      };
+      const changes = [
+        ...this.COINS.filter((c) => now.coins[c] !== was.coins[c]).map((c) => `${c}: ${num(was.coins[c])} to ${num(now.coins[c])}`),
+        ...was.books.flatMap((b, i) => (now.books[i].balance !== b.balance
+          ? [`${f.banks[i].name}: ${num(b.balance)} to ${num(now.books[i].balance)} copper`] : [])),
+      ];
+      if (!changes.length) {
+        form.closest('.edit').querySelector('.said').textContent = 'Nothing to save: no number is different.';
+        return;
+      }
+      if (!confirm(`Change ${v.name}'s money in ${f.database}?\n\n${changes.join('\n')}`)) return;
+      this.send(form, `edit/characters/${v.id}/money`, { was, now });
+    });
+  },
+
+  give(form, v) {
+    const found = form.querySelector('.found');
+    const button = form.querySelector('button');
+    let asked = 0;
+    form.elements.q.addEventListener('input', async () => {
+      const q = form.elements.q.value.trim();
+      const mine = ++asked;
+      button.disabled = true;
+      if (!q) { found.innerHTML = ''; return; }
+      const rows = /^\d+$/.test(q)
+        ? await api(`items/${q}`).then((i) => [{ id: i.id, name: i.name }], () => [])
+        : await api('items?' + new URLSearchParams({ q })).catch(() => []);
+      if (mine !== asked) return;
+      found.innerHTML = rows.slice(0, 12).map((r) => `<label><input type="radio" name="item" value="${r.id}"> ${esc(r.name)}
+          <span class="muted">#${r.id}${r.type ? ` · ${esc(r.type)}` : ''}${r.dmg ? ` · ${esc(r.dmg)}` : ''}${r.limit ? ` · limited to ${num(r.limit)}` : ''}</span></label>`).join('')
+        + (rows.length > 12 ? `<p class="muted">and ${num(rows.length - 12)} more: type more of the name</p>` : '')
+        || '<p class="muted">Nothing matches.</p>';
+    });
+    found.addEventListener('change', () => { button.disabled = !form.elements.item; });
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const item = Number(new FormData(form).get('item'));
+      if (item) this.send(form, `edit/characters/${v.id}/give`, { item, count: Number(form.elements.count.value) });
+    });
+  },
+};
 
 const DETAILS = {
   items(v) {

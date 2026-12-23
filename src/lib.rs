@@ -10,6 +10,7 @@ pub mod characters;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod edit;
 pub mod inventory;
 pub mod items;
 pub mod lookup;
@@ -42,6 +43,12 @@ pub enum Error {
     /// An argument that can't be used.
     #[error("{0}")]
     Invalid(String),
+    /// A change asked for while a server holds the database's lock (who holds it).
+    #[error("the server is running, and would write over the change: stop it first ({0})")]
+    Running(String),
+    /// What was to be changed has changed since it was read.
+    #[error("{0}")]
+    Changed(String),
 }
 
 /// Our results.
@@ -50,7 +57,17 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Runs the command on the configured database; the text to print.
 pub async fn run(cli: Cli) -> Result<String> {
     let cfg = config::load(&cli)?;
-    let db = db::Db::open(&cfg.url()?).await?;
+    let url = cfg.url()?;
+    let db = db::Db::open(&url).await?;
+    // held until the change is made
+    let _guard = if cli.command.changes() {
+        match edit::lock(&url).await {
+            Ok(g) => Some(g),
+            Err(e) => return finish(&db, Err(e)).await,
+        }
+    } else {
+        None
+    };
     let out = match &cli.command {
         Command::Characters(c) => characters::list(&db, c.view.as_ref()).await,
         Command::Character(c) => {
@@ -128,6 +145,7 @@ pub async fn run(cli: Cli) -> Result<String> {
                 assets: a.assets.clone().or_else(|| cfg.web.assets.clone()),
                 scripts: a.scripts.clone().or_else(|| cfg.web.scripts.clone()),
                 target: cfg.web_target()?,
+                edit: a.edit.then_some(url),
             };
             // the page reads only the website database
             db.close().await;

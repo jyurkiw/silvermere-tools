@@ -1,7 +1,7 @@
 //! `smt serve`: the world in a browser.
 //!
 //! One axum router: the page itself (HTML, CSS and JS built into the binary) at `/`, and
-//! a read-only JSON API at `/api`. Everything is served from a [`World`] snapshot read from
+//! a JSON API at `/api`, read-only but for `/api/edit` ([`edit`], only with `--edit`). Everything is served from a [`World`] snapshot read from
 //! the website database ([`crate::webdb`]), never the live one. At start, and on
 //! `POST /api/reload` (the page's reload button) or every `--reload <secs>`, the website
 //! database is built again from scratch (the live database and the packs) and read; the new
@@ -11,6 +11,7 @@
 
 pub mod ansi;
 pub mod characters;
+pub mod edit;
 pub mod exits;
 pub mod gangs;
 pub mod help;
@@ -55,6 +56,8 @@ pub struct Options {
     pub scripts: Option<PathBuf>,
     /// Where the website database is built.
     pub target: crate::webdb::Target,
+    /// The game database's URL, when the page may change it (`--edit`).
+    pub edit: Option<String>,
 }
 
 /// What the handlers share.
@@ -68,6 +71,8 @@ pub struct App {
     reloading: tokio::sync::Mutex<()>,
     /// The host names the page answers to; `None`: any.
     hosts: Option<Vec<String>>,
+    /// The game database's URL, when the page may change it.
+    edit: Option<String>,
 }
 
 type Shared = Arc<App>;
@@ -75,7 +80,8 @@ type Shared = Arc<App>;
 impl App {
     /// Reads the website database at `target` (as last built) and makes the app: the rooms
     /// from the MudPlay set `set`, the help from the assets folder `assets`. `hosts`: the host
-    /// names to answer to (`None` for any).
+    /// names to answer to (`None` for any). `edit`: the game database's URL, for a page that
+    /// may change characters.
     pub async fn new(
         target: crate::webdb::Target,
         scripts: Option<PathBuf>,
@@ -83,6 +89,7 @@ impl App {
         set: Option<PathBuf>,
         assets: Option<PathBuf>,
         hosts: Option<Vec<String>>,
+        edit: Option<String>,
     ) -> Result<Shared> {
         let world = read(&target, &source, set.as_deref(), assets.as_deref()).await?;
         Ok(Arc::new(App {
@@ -94,12 +101,20 @@ impl App {
             world: RwLock::new(Arc::new(world)),
             reloading: tokio::sync::Mutex::new(()),
             hosts,
+            edit,
         }))
     }
 
     /// The current snapshot.
     pub fn world(&self) -> Arc<World> {
         self.world.read().expect("not poisoned").clone()
+    }
+
+    /// `GET /api/meta`: the snapshot's, and whether the page may change characters.
+    fn meta(&self) -> Value {
+        let mut m = self.world().meta();
+        m["edit"] = json!(self.edit.is_some());
+        m
     }
 
     /// Builds the website database again from scratch, reads it and swaps it in; what the
@@ -155,6 +170,12 @@ pub fn hosts_for(addr: &SocketAddr) -> Option<Vec<String>> {
 
 /// `smt serve`: builds the website database, then serves until stopped.
 pub async fn serve(source: String, o: &Options) -> Result<String> {
+    if o.edit.is_some() && !o.listen.ip().is_loopback() {
+        return Err(Error::Invalid(format!(
+            "--edit is for a page only this machine can reach, and {} can be reached from others",
+            o.listen
+        )));
+    }
     if !o.listen.ip().is_loopback() {
         eprintln!(
             "smt: listening on {}, which other machines can reach. The page has no sign-in: \
@@ -181,9 +202,13 @@ pub async fn serve(source: String, o: &Options) -> Result<String> {
         o.set.clone(),
         o.assets.clone(),
         hosts_for(&o.listen),
+        o.edit.clone(),
     )
     .await?;
     report(&app.world());
+    if o.edit.is_some() {
+        eprintln!("smt: editing is on. Stop the silvermere server before changing anything");
+    }
     if let Some(secs) = o.reload.filter(|&s| s > 0) {
         let app = app.clone();
         tokio::spawn(async move {
@@ -274,6 +299,9 @@ pub fn router(app: Shared) -> Router {
         .route("/api/map/{map}", get(map_of))
         .route("/api/map/{map}/{room}", get(map_at))
         .route("/api/reload", post(reload))
+        .route("/api/edit/characters/{n}", get(edit::form))
+        .route("/api/edit/characters/{n}/money", post(edit::money))
+        .route("/api/edit/characters/{n}/give", post(edit::give))
         .fallback(|| async { not_found("no such page") })
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -319,7 +347,7 @@ fn found(v: Option<Value>, what: impl FnOnce() -> String) -> Response {
 type Q = Query<HashMap<String, String>>;
 
 async fn meta(State(a): State<Shared>) -> Response {
-    ok(a.world().meta())
+    ok(a.meta())
 }
 
 async fn search(State(a): State<Shared>, Query(q): Q) -> Response {
@@ -424,7 +452,7 @@ async fn map_at(State(a): State<Shared>, Path((map, room)): Path<(i64, i64)>) ->
 
 async fn reload(State(a): State<Shared>) -> Response {
     match a.reload().await {
-        Ok(_) => ok(a.world().meta()),
+        Ok(_) => ok(a.meta()),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(json!({"error": e.to_string()})),
