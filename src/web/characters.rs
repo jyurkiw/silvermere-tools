@@ -15,8 +15,9 @@ use silvermere_types::names::{
 use super::raw::R;
 use super::views::SPELL_ABILITIES;
 use super::world::World;
-use crate::characters::{exp_to_next, full_name};
+use crate::characters::full_name;
 use crate::lookup::named;
+use crate::progression::exp_to_next;
 use crate::wealth::{Purse, summary};
 
 /// The `sex` column holds `'M'` or `'F'` as a byte.

@@ -17,6 +17,7 @@ use super::raw::R;
 use super::world::{Carry, Key, Owner, Room, Thing, World};
 use crate::items::{CATEGORIES, CHARM};
 use crate::lookup::named;
+use crate::progression::{TABLE_LEVELS, exp_table};
 use crate::wealth::{Purse, summary};
 
 /// Abilities whose value is a spell number.
@@ -881,7 +882,25 @@ impl World {
             "trainers": trainers,
             "items": self.items_of(&self.item_classes, self.items_of_class.get(&n)),
             "characters": self.characters.iter().filter(|c| c.i("class") == n).count(),
+            // for the experience table's choice of race
+            "races": self.race_list(&HashMap::new()),
             "raw": r.raw(),
+        }))
+    }
+
+    /// `GET /api/classes/{n}/exp?race={race}`: the experience each level needs for this class
+    /// and race, their percentages added.
+    pub fn class_exp(&self, n: i64, race: i64) -> Option<Value> {
+        let class_exp = self.classes.row(*self.class_ix.get(&n)?).i("exp");
+        let race_exp = self.races.row(*self.race_ix.get(&race)?).i("exp");
+        let modifier = class_exp + race_exp;
+        Some(json!({
+            "class": self.class_link(n),
+            "race": self.race_link(race),
+            "class_exp": class_exp,
+            "race_exp": race_exp,
+            "modifier": modifier,
+            "levels": exp_table(modifier, TABLE_LEVELS),
         }))
     }
 
