@@ -59,6 +59,8 @@ pub struct Lair {
     pub group: String,
     /// The code as written: "29-13-13-2".
     pub code: String,
+    /// A pack's script fills it: it has no group or code.
+    pub scripted: bool,
 }
 
 /// A room of the set.
@@ -180,6 +182,7 @@ pub fn lair(s: &str) -> Option<Lair> {
         monsters: numbers(list),
         group,
         code,
+        scripted: false,
     })
 }
 

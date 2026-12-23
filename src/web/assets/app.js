@@ -661,7 +661,7 @@ const DETAILS = {
     const lair = v.lair ? dl([
       ['Most at once', num(v.lair.max)],
       ['Monsters', links(v.lair.monsters)],
-      ['Group', esc(v.lair.code)],
+      v.lair.scripted ? ['Filled by', 'a pack\'s script'] : ['Group', esc(v.lair.code)],
       ['Avg exp', g && num(g.AvgExp)],
       ['Avg damage', g && `${num(g.AvgDmg)} <span class="muted">(${num(g.AvgDmgPhys)} physical, ${num(g.AvgDmgSpell)} spell)</span>`],
       ['Avg HP / AC / DR / MR', g && `${num(g.AvgHP)} / ${num(g.AvgAC)} / ${num(g.AvgDR)} / ${num(g.AvgMR)}`],

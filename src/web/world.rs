@@ -305,6 +305,8 @@ pub struct World {
     pub web_packs: Table,
     pub web_origins: Table,
     pub web_before: Table,
+    /// The lairs the packs' scripts fill.
+    pub web_lairs: Table,
 
     /// The Map tab's graph of the rooms, made when first asked for.
     pub map_graph: std::sync::OnceLock<super::map::Graph>,
@@ -374,6 +376,8 @@ impl World {
             web_packs: t("web_packs", "load_order").await?,
             web_origins: t("web_origins", "seq").await?,
             web_before: t("web_before", "kind, \"key\"").await?,
+            // a build an older smt made has none, and is served when a new one fails
+            web_lairs: t("web_lairs", "map, room").await.unwrap_or_default(),
             ..World::default()
         };
         let blocks = t("text_blocks", "number, part").await?;
@@ -405,6 +409,7 @@ impl World {
             Some(s) => w.rooms_from_set(s),
             None => w.rooms_from_db(),
         }
+        w.scripted_lairs();
         w.cross_reference();
         Ok(w)
     }
@@ -561,6 +566,7 @@ impl World {
                     ),
                     group: code.clone(),
                     code,
+                    scripted: false,
                 }
             });
             rooms.push(Room {
@@ -587,6 +593,37 @@ impl World {
         }
         self.rooms = rooms;
         self.index_rooms();
+    }
+
+    /// Marks the rooms a pack's script fills as the lairs they are. One that's a lair by its
+    /// record too makes its own monsters as well.
+    fn scripted_lairs(&mut self) {
+        for r in self.web_lairs.iter() {
+            let Some(&i) = self.room_ix.get(&(r.i("map"), r.i("room"))) else {
+                continue;
+            };
+            let l = self.rooms[i].lair.get_or_insert_with(|| Lair {
+                max: 0,
+                monsters: Vec::new(),
+                group: String::new(),
+                code: String::new(),
+                scripted: true,
+            });
+            l.max = l.max.max(r.i("most"));
+            for n in r.s("monsters").split(',').filter_map(|n| n.parse().ok()) {
+                if !l.monsters.contains(&n) {
+                    l.monsters.push(n);
+                }
+            }
+            // the set writes one too, with a group that says nothing about it
+            if self.rooms[i]
+                .db
+                .is_none_or(|d| self.db_rooms.row(d).i("room_type") != ROOM_LAIR)
+            {
+                let l = self.rooms[i].lair.as_mut().expect("just made");
+                (l.scripted, l.group, l.code) = (true, String::new(), String::new());
+            }
+        }
     }
 
     /// The monsters a lair makes, by the rule of `smt monster location`: its own generation

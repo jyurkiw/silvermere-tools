@@ -13,7 +13,8 @@
 //!    records they add or change with silvermere-db's own writers. Which pack made or
 //!    changed each record, and the record before and after, go into the site's own tables
 //!    (`web_origins`, `web_before`), with the packs (`web_packs`) and the build
-//!    (`web_build`).
+//!    (`web_build`). The lairs the packs fill from their hooks, which no room record shows,
+//!    go into `web_lairs`.
 //! 5. Swaps the copy in for the last one: the file is renamed over it, or the schemas
 //!    renamed in one transaction. A build that fails leaves the last one as it was.
 //!
@@ -51,7 +52,7 @@ const REDACTED: [(&str, &str, &str); 3] = [
 ];
 
 /// The site's own tables, made in each copy (`{}`: its space).
-const SITE_TABLES: [&str; 4] = [
+const SITE_TABLES: [&str; 5] = [
     "CREATE TABLE {}.web_build (built_at BIGINT NOT NULL, source TEXT NOT NULL, scripts TEXT, \
      scripts_run BIGINT NOT NULL, new_names BIGINT NOT NULL, pack_error TEXT)",
     "CREATE TABLE {}.web_packs (load_order BIGINT NOT NULL, name TEXT NOT NULL, \
@@ -61,6 +62,9 @@ const SITE_TABLES: [&str; 4] = [
      pack TEXT, new BIGINT NOT NULL)",
     "CREATE TABLE {}.web_before (kind TEXT NOT NULL, \"key\" TEXT NOT NULL, \
      before TEXT, after TEXT NOT NULL)",
+    // `monsters`: their numbers, comma separated
+    "CREATE TABLE {}.web_lairs (map BIGINT NOT NULL, room BIGINT NOT NULL, \
+     monsters TEXT NOT NULL, most BIGINT NOT NULL)",
 ];
 
 /// Where the website database lives.
@@ -419,6 +423,23 @@ pub async fn build(source: &str, target: &Target, scripts: Option<&Path>) -> Res
         .bind(key.clone())
         .bind(pack.clone())
         .bind(i64::from(*new))
+        .execute(&mut conn)
+        .await?;
+    }
+    let lairs = ran
+        .as_ref()
+        .map(|(r, ..)| crate::packs::scripted_lairs(&r.defs))
+        .unwrap_or_default();
+    for ((map, room), (monsters, most)) in &lairs {
+        let list: Vec<String> = monsters.iter().map(i64::to_string).collect();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {} VALUES ($1, $2, $3, $4)",
+            qualified(&to, "web_lairs")
+        )))
+        .bind(*map)
+        .bind(*room)
+        .bind(list.join(","))
+        .bind(*most)
         .execute(&mut conn)
         .await?;
     }

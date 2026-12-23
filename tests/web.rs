@@ -1470,3 +1470,51 @@ async fn meta_says_when_the_build_was_made_and_what_the_packs_did() {
         "{b}"
     );
 }
+
+/// A lair a pack's script fills has nothing in its room's record: `sm.define.lair` says so.
+#[tokio::test]
+async fn a_lair_a_script_fills_is_a_lair_everywhere() {
+    let mut w = armoury().await;
+    w.insert("monsters", &[("number", V::I(21)), ("name", V::T("ogre"))])
+        .await;
+    w.scripts_with(&[
+        (
+            "packs/den/pack.toml",
+            "name = \"den\"\nversion = \"0.1.0\"\nrequires = \">=1\"\n",
+        ),
+        (
+            "packs/den/den.lua",
+            // the shop twice over, the camp (a lair already), and a room that isn't there
+            "sm.define.lair{ map = 1, room = 1, monsters = { 21 }, max = 1 }
+             sm.define.lair{ map = 1, room = 1, monsters = { 20, 21 }, max = 4 }
+             sm.define.lair{ map = 1, room = 2, monsters = { 21 }, max = 1 }
+             sm.define.lair{ map = 1, room = 99, monsters = { 21 }, max = 1 }",
+        ),
+    ]);
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["build"]["pack_error"], Value::Null);
+    let names = |l: &Value| -> Vec<String> {
+        let l = l["monsters"].as_array().unwrap();
+        l.iter()
+            .map(|m| m["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let shop = c.get("/api/rooms/1/1").await;
+    assert_eq!(names(&shop["lair"]), ["ogre", "mercenary"]);
+    assert_eq!(shop["lair"]["max"], 4);
+    assert_eq!(shop["lair"]["scripted"], true);
+    assert_eq!(shop["spawns"]["how"], "lair");
+    assert!(shop["spawns"]["note"].as_str().unwrap().contains("script"));
+    // the camp keeps its own group, and gains the script's monster
+    let camp = c.get("/api/rooms/1/2").await;
+    assert_eq!(names(&camp["lair"]), ["mercenary", "ogre"]);
+    assert_eq!(camp["lair"]["scripted"], false);
+    // on its monster's page, which is no orphan, and on the map
+    let ogre = c.get("/api/monsters/21").await;
+    assert_eq!(ogre["lairs"].as_array().unwrap().len(), 2);
+    let orphans = c.get("/api/monsters?orphan=1").await;
+    assert_eq!(orphans, json!([]));
+    let map = c.get("/api/map/1/1").await;
+    let on_map = map["rooms"].as_array().unwrap();
+    assert!(on_map.iter().find(|r| r["room"] == 1).unwrap()["lair"] == true);
+}

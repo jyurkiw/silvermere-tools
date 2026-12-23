@@ -697,6 +697,7 @@ impl World {
                 "max": l.max,
                 "monsters": l.monsters.iter().map(|&m| self.monster_link(m)).collect::<Vec<_>>(),
                 "code": l.code,
+                "scripted": l.scripted,
                 "group": self.lair_groups.get(&l.group),
             })
         });
