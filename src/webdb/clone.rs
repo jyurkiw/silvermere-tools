@@ -378,6 +378,34 @@ pub async fn copy(
     .await
 }
 
+/// Moves each sequence that numbers a column of `table` past the rows [`copy`] put there:
+/// they came with their own numbers, and the next row added must not get one of those.
+/// PostgreSQL only: SQLite's AUTOINCREMENT already goes by the largest there.
+pub async fn advance_sequences(
+    conn: &mut AnyConnection,
+    space: &str,
+    table: &TableDef,
+) -> Result<()> {
+    let name = qualified(space, &table.name);
+    for c in &table.columns {
+        if !c.default.as_deref().is_some_and(|d| d.contains("nextval(")) {
+            continue;
+        }
+        exec(
+            conn,
+            format!(
+                "SELECT setval(pg_get_serial_sequence({}, {}), \
+                 (SELECT COALESCE(MAX({}), 0) + 1 FROM {name}), false)",
+                literal(&name),
+                literal(&c.name),
+                ident(&c.name),
+            ),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Makes `table` in `space` from its reflection: its columns, primary key, and its foreign
 /// keys with each referred space renamed by `spaces` (one not in it is left out). A default
 /// that draws from a sequence (`nextval(...)`) is left out: the copy is read, never added to.
