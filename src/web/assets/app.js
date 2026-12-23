@@ -575,6 +575,141 @@ const EDIT = {
   },
 };
 
+// ------------------------------------------------------------------ settings (smt serve --edit)
+
+// smt's own configuration file, smt.toml. The server names the settings and describes them.
+// The password never comes here: only whether the file has one. What's typed stays while
+// other tabs are looked at; a save sends only what differs from the file.
+const SETTINGS = {
+  TABLES: { '': 'Which database', sqlite: 'SQLite', postgres: 'PostgreSQL', web: 'This page (smt serve)' },
+  f: null,
+
+  async draw() {
+    // back from another tab: what was typed is still there
+    if (this.f && Object.keys(this.changes()).length) return;
+    try {
+      this.show(await api('edit/settings'));
+    } catch (e) {
+      this.f = null;
+      $('settings').innerHTML = `<h1>Settings</h1><p class="error" role="alert">${esc(e.message)}</p>
+        <button type="button">Read the file again</button>`;
+      $('settings').querySelector('button').addEventListener('click', () => this.draw());
+    }
+  },
+
+  show(f) {
+    this.f = f;
+    const cards = Object.entries(this.TABLES).map(([t, title]) => `<section class="card" aria-label="${esc(title)}"><h2>${esc(title)}</h2>
+      ${f.settings.filter((s) => s.table === t).map((s) => this.field(s)).join('')}</section>`).join('');
+    $('settings').innerHTML = `
+      <h1>Settings</h1>
+      <p class="sub">smt's own configuration file: <code>${esc(f.path)}</code></p>
+      <p>A change takes effect the next time <code>smt serve</code> is started. Empty a field to take
+        its setting out of the file: its default is used then.</p>
+      <form autocomplete="off">${cards}
+        <div class="said" role="status"></div>
+        <div class="save"><button>Save the settings</button>
+          <button type="button" data-again title="Drop what's typed here and fill the form from the file">Read the file again</button></div>
+      </form>`;
+    const form = $('settings').querySelector('form');
+    form.addEventListener('submit', (ev) => { ev.preventDefault(); this.save(); });
+    form.querySelector('[data-again]').addEventListener('click', () => { this.f = null; this.draw(); });
+    form.addEventListener('input', () => this.typed());
+    this.typed();
+  },
+
+  field(s) {
+    const id = 'set-' + s.key.replace('.', '-');
+    const about = `<p id="${id}-about">${esc(s.about)} Default: ${esc(s.default)}.</p>
+      ${s.given ? `<p class="given">This run has it from the command line (${esc(s.given)}), over the file.</p>` : ''}`;
+    const at = `id="${id}" name="${esc(s.key)}" aria-describedby="${id}-about"`;
+    if (s.kind === 'secret') {
+      const pick = (v, label, on) => `<label><input type="radio" name="secret" value="${v}"${on ? ' checked' : ''}> ${label}</label>`;
+      return `<div class="setting" role="group" aria-labelledby="${id}-name">
+        <span class="name" id="${id}-name">${esc(s.label)}</span>
+        <div class="choices">${s.set
+          ? pick('keep', 'Keep the one that is set', true) + pick('new', 'Type a new one') + pick('remove', 'Remove it')
+          : pick('keep', 'None is set', true) + pick('new', 'Type one')}</div>
+        <input type="password" ${at} aria-label="New password" placeholder="New password" autocomplete="new-password" required hidden disabled>
+        ${about}</div>`;
+    }
+    const value = esc(s.value ?? '');
+    let input;
+    if (s.kind === 'backend') {
+      input = `<select ${at}>${[['', 'Not set'], ['sqlite', 'SQLite'], ['postgres', 'PostgreSQL']].map(([v, l]) =>
+        `<option value="${v}"${v === (s.value ?? '') ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    } else if (s.kind === 'port' || s.kind === 'seconds') {
+      input = `<input type="number" ${at} step="1" ${s.kind === 'port' ? 'min="1" max="65535"' : 'min="0"'} value="${value}">`;
+    } else {
+      input = `<input type="text" ${at} spellcheck="false" value="${value}">`;
+    }
+    const open = s.kind === 'listen'
+      ? '<p data-open>With an address other machines can reach, such as 0.0.0.0:8470, <code>smt serve --edit</code> refuses to start.</p>' : '';
+    return `<div class="setting"><label for="${id}">${esc(s.label)}</label>${input}${open}${about}</div>`;
+  },
+
+  form: () => $('settings').querySelector('form'),
+
+  // What the fields say now: the password's field with its choice, the listen warning.
+  typed() {
+    const form = this.form();
+    const pw = form.elements['postgres.password'];
+    const on = form.elements.secret.value === 'new';
+    pw.hidden = pw.disabled = !on;
+    if (!on) pw.value = '';
+    const at = form.elements['web.listen'].value.trim();
+    form.querySelector('[data-open]').classList.toggle('bad', !!at && !/^(127(\.\d+){3}|\[::1\]):\d+$/.test(at));
+  },
+
+  // The settings that differ from the file's; null takes one out.
+  changes() {
+    const form = this.form();
+    const out = {};
+    if (!form) return out;
+    for (const s of this.f.settings) {
+      const el = form.elements[s.key];
+      if (s.kind === 'secret') {
+        const pick = form.elements.secret.value;
+        if (pick === 'new') out[s.key] = el.value;
+        if (pick === 'remove') out[s.key] = null;
+        continue;
+      }
+      const was = String(s.value ?? '');
+      if (el.value === was) continue;
+      const v = el.value.trim();
+      out[s.key] = v === '' ? null : el.type === 'number' ? Number(v) : v;
+    }
+    return out;
+  },
+
+  async save() {
+    const form = this.form();
+    const changes = this.changes();
+    const say = (html, bad) => {
+      const p = this.form().querySelector('.said');
+      p.className = bad ? 'said error' : 'said';
+      p.innerHTML = html;
+    };
+    if (!Object.keys(changes).length) { say('Nothing to save: no setting is different.'); return; }
+    const buttons = form.querySelectorAll('button');
+    buttons.forEach((b) => { b.disabled = true; });
+    say('Saving…');
+    try {
+      const r = await api('edit/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: this.f.version, changes }),
+      });
+      this.show(r.form);
+      say(`${esc(r.done)} It takes effect the next time <code>smt serve</code> is started.
+        ${r.warnings.length ? `<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`);
+    } catch (e) {
+      say(esc(e.message), true);
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  },
+};
+
 const DETAILS = {
   items(v) {
     const w = v.where;
@@ -1468,7 +1603,8 @@ function render() {
   const from = shownTab;
   shownTab = tab;
   drawTabs(tab);
-  $('main').hidden = tab === 'map';
+  $('main').hidden = tab === 'map' || tab === 'settings';
+  $('settings').hidden = tab !== 'settings';
   $('mapview').hidden = tab !== 'map';
   if (tab !== 'map' && MAP.zoom) {
     closeMenu();
@@ -1478,6 +1614,11 @@ function render() {
     $('maphover').hidden = true;
   }
   if (tab === 'map') return drawMap(r, from !== 'map');
+  if (tab === 'settings') {
+    // Reload builds the world again, which says nothing about the settings
+    if (from !== 'settings') SETTINGS.draw();
+    return;
+  }
   drawList(tab, r);
   drawDetail(tab, r);
 }
@@ -1491,6 +1632,7 @@ function render() {
     $('detail').innerHTML = `<p class="error">Can't reach smt serve: ${esc(e.message)}</p>`;
     return;
   }
+  if (meta.settings) TABS.push({ key: 'settings', label: 'Settings' });
   drawMeta();
   if (!location.hash) history.replaceState(null, '', '#/items');
   window.addEventListener('hashchange', render);

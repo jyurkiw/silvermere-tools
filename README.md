@@ -147,7 +147,7 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 | `--reload <secs>` | Rebuild the website database this often, over `[web] reload`. |
 | `--scripts <dir>` | The server's scripts folder, the one with `packs` and `ids.lock`, over `[web] scripts`. Its packs are run into the website database. Without it the page shows the world without them. |
 | `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
-| `--edit` | Let the page change characters: see [Editing characters](#editing-characters). Only on an address that's this machine's alone. |
+| `--edit` | Let the page change characters and smt's settings: see [Editing characters](#editing-characters) and [Settings](#settings). Only on an address that's this machine's alone. |
 
 #### Editing characters
 
@@ -158,7 +158,18 @@ With `smt serve --edit`, a character's page has forms to:
 
 **You can't make edits to a server that is running.** Stop it first. A change takes the server's own lock on the database, and is refused while the server has it. So check the database named in the warning on the page: with `smt.toml` pointing at another one than the server's, the change goes there. There's no undo.
 
-The page itself never reads the live database, apart from these forms. `smt serve` builds a **website database** when it starts, and builds it again from scratch on the page's **Reload** button: what the server or the packs changed since shows up then. A build:
+#### Settings
+
+With `--edit` the page also has a **Settings** tab for smt's own configuration file, the one this run was started with. It has everything smt reads from it, says what each setting does and its default, and marks the ones this run was given on the command line. It never touches the game server's own configuration, and the server doesn't have to be stopped.
+
+- A change takes effect the next time `smt serve` is started.
+- Emptying a field takes its setting out of the file. The rest of the file stays as it is, comments and order included; only a comment on the same line as the setting goes with it.
+- The PostgreSQL password is never shown: the page says whether there is one, and can replace or remove it.
+- Nothing is saved if smt couldn't read the result, or if the file has changed since the page read it.
+
+#### The website database
+
+The page itself never reads the live database, apart from the character forms. `smt serve` builds a **website database** when it starts, and builds it again from scratch on the page's **Reload** button: what the server or the packs changed since shows up then. A build:
 
 1. Copies silvermere's tables from the live database, all from one moment, so it's safe while the server runs. Account passwords, emails and suicide passwords are left out, and so are the sanctions, IP bans and event log.
 2. On PostgreSQL, copies each pack's own tables too, columns, keys and rows, into `web__<the pack's schema>`.

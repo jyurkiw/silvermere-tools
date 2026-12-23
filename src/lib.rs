@@ -18,6 +18,7 @@ pub mod maps;
 pub mod monsters;
 pub mod mudplay;
 pub mod packs;
+pub mod settings;
 pub mod table;
 pub mod wealth;
 pub mod web;
@@ -146,6 +147,11 @@ pub async fn run(cli: Cli) -> Result<String> {
                 scripts: a.scripts.clone().or_else(|| cfg.web.scripts.clone()),
                 target: cfg.web_target()?,
                 edit: a.edit.then_some(url),
+                settings: if a.edit {
+                    Some(settings::Settings::new(&config::find(&cli)?, &cli)?)
+                } else {
+                    None
+                },
             };
             // the page reads only the website database
             db.close().await;
