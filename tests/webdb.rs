@@ -238,6 +238,47 @@ async fn a_broken_pack_builds_the_world_without_the_packs_and_says_why() {
     db.close().await;
 }
 
+/// A pack's new text goes in beside the copied ones: the copy's own row ids (a sequence, on
+/// PostgreSQL) carry on after the rows it took.
+#[tokio::test]
+async fn a_packs_new_rows_get_ids_after_the_copied_ones() {
+    let mut w = world().await;
+    for n in 1..=3 {
+        w.insert(
+            "text_blocks",
+            &[
+                ("part", V::I(0)),
+                ("number", V::I(n)),
+                ("text", V::T("stock")),
+            ],
+        )
+        .await;
+    }
+    w.scripts_with(&[
+        ("packs/forge/pack.toml", MANIFEST),
+        (
+            "packs/forge/forge.lua",
+            "sm.define.text{ id = 'forge_sign', text = 'Mind the sparks.' }",
+        ),
+    ]);
+    let report = webdb::build("test", &w.web_target(), w.scripts.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(report.pack_error, None);
+    assert_eq!(report.added, 1, "{report:?}");
+    let db = web(&w).await;
+    assert_eq!(int(&db, "SELECT count(*) AS n FROM text_blocks").await, 4);
+    assert_eq!(
+        int(
+            &db,
+            "SELECT count(*) AS n FROM text_blocks WHERE text LIKE 'Mind the sparks.%'"
+        )
+        .await,
+        1
+    );
+    db.close().await;
+}
+
 /// PostgreSQL: a pack's own schema is cloned beside the build, its foreign key to
 /// silvermere's items pointing at the build's items.
 #[tokio::test]

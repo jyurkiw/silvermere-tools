@@ -284,6 +284,9 @@ pub async fn build(source: &str, target: &Target, scripts: Option<&Path>) -> Res
             continue;
         };
         let n = clone::copy(&mut conn, (&from, s), (&to, d), &redact).await?;
+        if dialect == Dialect::Postgres {
+            clone::advance_sequences(&mut conn, &to, d).await?;
+        }
         report.copied.insert(name, n);
     }
 
