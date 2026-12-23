@@ -214,6 +214,9 @@ impl World {
             return None;
         }
         let note = match how {
+            "lair" if room.lair.as_ref().is_some_and(|l| l.scripted) => {
+                "A lair a pack's script fills while players are there"
+            }
             "lair" => "A lair: refilled up to its most at once while players come by",
             "random" => {
                 "Now and then (about 4% every 5 s) while there are more players here than monsters, or next door"

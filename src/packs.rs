@@ -6,6 +6,7 @@
 //! definitions are applied. The definitions also say which pack made or changed each record
 //! ([`Definitions::origins`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use silvermere_rules::rng::SeededRng;
@@ -61,6 +62,24 @@ pub struct Ran {
     pub packs: Vec<Manifest>,
     /// Their definitions, already applied.
     pub defs: Definitions,
+}
+
+/// The lairs the packs fill from their hooks (`sm.define.lair`), by map and room: the monsters
+/// each can hold and the most at once. A room declared twice holds what both say.
+pub fn scripted_lairs(defs: &Definitions) -> BTreeMap<(i64, i64), (Vec<i64>, i64)> {
+    let mut out: BTreeMap<(i64, i64), (Vec<i64>, i64)> = BTreeMap::new();
+    for l in &defs.lairs {
+        let (monsters, max) = out
+            .entry((i64::from(l.map), i64::from(l.room)))
+            .or_default();
+        *max = (*max).max(i64::from(l.max));
+        for &m in &l.monsters {
+            if !monsters.contains(&m) {
+                monsters.push(m);
+            }
+        }
+    }
+    out
 }
 
 /// Runs the packs in the scripts folder `dir` over `w` as the server does at start, and puts

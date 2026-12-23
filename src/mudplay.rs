@@ -165,6 +165,28 @@ pub async fn build(db: &Db, o: &Options) -> Result<String> {
     }
     out.push(format!("rooms: {added} added by packs, {changed} changed"));
 
+    // the lairs the packs fill from their hooks, which no room record shows
+    let scripted = crate::packs::scripted_lairs(&ran.defs);
+    let group: HashMap<(i64, i64), i64> = w
+        .rooms
+        .iter()
+        .map(|r| (room_key(r), i64::from(r.mongroup)))
+        .collect();
+    let mut marked = 0;
+    for row in &mut rooms {
+        let Some(k) = int(row, "Map Number").zip(int(row, "Room Number")) else {
+            continue;
+        };
+        let (Some((monsters, max)), Some(group)) = (scripted.get(&k), group.get(&k)) else {
+            continue;
+        };
+        if row.get("Lair").and_then(Value::as_str) == Some("\0") {
+            row.insert("Lair".into(), scripted_lair(monsters, *max, *group).into());
+            marked += 1;
+        }
+    }
+    out.push(format!("lairs filled by scripts: {marked}"));
+
     if o.verify {
         out.push(verify(
             "Monsters",
@@ -394,6 +416,13 @@ fn lair(r: &Room, monsters: &[KnownMonster]) -> String {
         "(Max {}): {list}[{}-{}-{}-{}]",
         r.maxmonsters, r.mongroup, r.minlevel, r.maxlevel, r.maxmonsters
     )
+}
+
+/// A lair a script fills, as NMR would write it. Its monsters are the script's own list, so its
+/// group has no index range.
+fn scripted_lair(monsters: &[i64], max: i64, group: i64) -> String {
+    let list: String = monsters.iter().map(|n| format!("{n},")).collect();
+    format!("(Max {max}): {list}[{group}-0-0-{max}]")
 }
 
 /// An exit as NMR writes it: `0` for none, else `map/room` and what it takes to pass.
@@ -745,6 +774,10 @@ mod tests {
         assert_eq!(lair(&r, &[a, b, own]), "(Max 2): 9000,781,190,[6-30-31-2]");
         r.room_type = RoomType::Normal;
         assert_eq!(lair(&r, &[]), "\0");
+        assert_eq!(
+            scripted_lair(&[781, 190], 4, 6),
+            "(Max 4): 781,190,[6-0-0-4]"
+        );
     }
 
     #[test]
