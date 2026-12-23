@@ -552,6 +552,12 @@ impl World {
             .filter(|c| c.i("spell") != 0)
             .map(|c| json!({"spell": self.spell_link(c.i("spell")), "pct": c.i("pct"), "level": c.i("level")}))
             .collect();
+        let script_casts: Vec<Value> = self
+            .web_casts
+            .iter()
+            .filter(|c| c.i("monster") == n && self.spell_ix.contains_key(&c.i("spell")))
+            .map(|c| json!({"spell": self.spell_link(c.i("spell")), "when": c.s("cast_when")}))
+            .collect();
         let state = self
             .monster_state_ix
             .get(&n)
@@ -603,6 +609,7 @@ impl World {
             "attacks": attacks,
             "carried": carried,
             "casts": casts,
+            "script_casts": script_casts,
             "abilities": self.abilities(&self.monster_abilities, self.monster_abilities_of.get(&n)),
             "description": desc,
             "talk": self.text_json(r.i("talktext")),
@@ -622,7 +629,8 @@ impl World {
 
     // ----------------------------------------------------------------------- rooms
 
-    /// `GET /api/maps`: each map's number, room count and commonest room name.
+    /// `GET /api/maps`: each map's number, room count, commonest room name, and the
+    /// name a pack gives it, if one does.
     pub fn map_list(&self) -> Value {
         self.maps
             .iter()
@@ -635,7 +643,9 @@ impl World {
                     .into_iter()
                     .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
                     .map(|(n, _)| n);
-                json!({"map": map, "rooms": rooms.len(), "common": common})
+                let named = self.web_maps.iter().find(|r| r.i("map") == map);
+                json!({"map": map, "rooms": rooms.len(), "common": common,
+                       "name": named.map(|r| r.s("name"))})
             })
             .collect()
     }
@@ -1062,6 +1072,11 @@ impl World {
                 let c = self.monster_spells.row(i);
                 if c.i("spell") == n {
                     how.push(format!("casts ({}%, level {})", c.i("pct"), c.i("level")));
+                }
+            }
+            for c in self.web_casts.iter() {
+                if c.i("monster") == id && c.i("spell") == n {
+                    how.push(format!("by a pack's script: {}", c.s("cast_when")));
                 }
             }
             for &i in self.monster_attacks_of.get(&id).into_iter().flatten() {

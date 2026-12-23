@@ -307,6 +307,10 @@ pub struct World {
     pub web_before: Table,
     /// The lairs the packs' scripts fill.
     pub web_lairs: Table,
+    /// The spells the packs' scripts cast for monsters.
+    pub web_casts: Table,
+    /// The names the packs give maps.
+    pub web_maps: Table,
 
     /// The Map tab's graph of the rooms, made when first asked for.
     pub map_graph: std::sync::OnceLock<super::map::Graph>,
@@ -378,6 +382,8 @@ impl World {
             web_before: t("web_before", "kind, \"key\"").await?,
             // a build an older smt made has none, and is served when a new one fails
             web_lairs: t("web_lairs", "map, room").await.unwrap_or_default(),
+            web_casts: t("web_casts", "seq").await.unwrap_or_default(),
+            web_maps: t("web_maps", "map").await.unwrap_or_default(),
             ..World::default()
         };
         let blocks = t("text_blocks", "number, part").await?;
@@ -797,6 +803,7 @@ impl World {
             }
         }
         used.extend(self.monster_spells.iter().map(|c| c.i("spell")));
+        used.extend(self.web_casts.iter().map(|c| c.i("spell")));
         for a in self.monster_attacks.iter() {
             match a.i("kind") {
                 2 => used.push(a.i("accuracy")),
