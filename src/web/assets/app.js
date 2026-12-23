@@ -242,7 +242,7 @@ LISTS.shops = {
   url: (q) => 'shops?' + new URLSearchParams([...q].filter(([k]) => ['map', 'type', 'q'].includes(k))),
   filters: (q) => `
     <input type="search" data-f="q" placeholder="Name…" value="${esc(q.get('q') || '')}">
-    <select data-f="map" aria-label="Zone"><option value="">Any zone</option>${(cache.get('maps') || []).map((m) => `<option value="${m.map}"${String(m.map) === q.get('map') ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')}</option>`).join('')}</select>
+    <select data-f="map" aria-label="Zone"><option value="">Any zone</option>${(cache.get('maps') || []).map((m) => `<option value="${m.map}"${String(m.map) === q.get('map') ? ' selected' : ''}>Map ${m.map} · ${esc(m.name || m.common || '')}</option>`).join('')}</select>
     <select data-f="type" aria-label="Type">${options(meta.enums.shop_types.map((t, i) => (i === 11 ? '' : t)), q.get('type'), 'Any type')}</select>`,
   cols: () => [['id', '#', 'n'], ['name', 'Name'], ['type', 'Type'], ['maps', 'Map'], ['room', 'Room'], ['sells', 'Sells', 'n'], ['buys', 'Buys', 'n'], ['markup', 'Markup', 'n', 'markup_pct']],
   key: (r) => [r.id],
@@ -407,13 +407,13 @@ async function drawRoomList(r) {
     ? 'Rooms from the MudPlay set. Mods’ rooms are hidden.'
     : 'Rooms from the database.';
   el.innerHTML = `<div class="filters">
-      <select data-f="map" aria-label="Map"><option value="">Pick a map…</option>${maps.map((m) => `<option value="${m.map}"${String(m.map) === map ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
+      <select data-f="map" aria-label="Map"><option value="">Pick a map…</option>${maps.map((m) => `<option value="${m.map}"${String(m.map) === map ? ' selected' : ''}>Map ${m.map} · ${esc(m.name || m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
       ${map ? `<input type="search" data-f="q" placeholder="Room name or number…" value="${esc(q)}">` : ''}
     </div><p class="note">${note}</p><p class="count" id="count"></p><div id="rows"></div>`;
   bindFilters(el, 'rooms', r);
   if (!map) {
     $('count').textContent = `${maps.length} maps`;
-    $('rows').innerHTML = `<table class="rows"><thead><tr><th class="n">Map</th><th class="n">Rooms</th><th>Most common room name</th></tr></thead><tbody>${maps.map((m) => `<tr data-m="${m.map}"><td class="n">${m.map}</td><td class="n">${num(m.rooms)}</td><td>${esc(m.common || '')}</td></tr>`).join('')}</tbody></table>`;
+    $('rows').innerHTML = `<table class="rows"><thead><tr><th class="n">Map</th><th class="n">Rooms</th><th>Name, or its most common room name</th></tr></thead><tbody>${maps.map((m) => `<tr data-m="${m.map}"><td class="n">${m.map}</td><td class="n">${num(m.rooms)}</td><td>${esc(m.name || m.common || '')}</td></tr>`).join('')}</tbody></table>`;
     $('rows').querySelectorAll('tr[data-m]').forEach((tr) => tr.addEventListener('click', () => go('rooms', [tr.dataset.m])));
     el.dataset.drawn = '1';
     return;
@@ -523,7 +523,8 @@ const DETAILS = {
       if (a.kind === 'rob') return ['Rob', `${a.pct}%`, `accuracy ${a.accuracy}`];
       return ['Hit', `${a.pct}%`, `${a.min}–${a.max}, accuracy ${a.accuracy}, energy ${a.energy}${a.hit_spell ? ', on hit ' + link(a.hit_spell) : ''}${msg(a.hit, 'Hit')}`];
     }));
-    const casts = table(['Spell', 'Chance', 'Level'], v.casts.map((c) => [link(c.spell), `${c.pct}%`, c.level]));
+    const casts = table(['Spell', 'Chance', 'Level'], v.casts.map((c) => [link(c.spell), `${c.pct}%`, c.level]))
+      + table(['Cast by a pack\'s script', 'When'], v.script_casts.map((c) => [link(c.spell), esc(c.when)]));
     const loot = dl([
       ['Weapon', v.weapon && link(v.weapon)],
       ['Worn', v.worn && link(v.worn)],
@@ -1095,7 +1096,7 @@ function drawMapTools(map) {
     : '';
   const box = (k, label) => `<label><input type="checkbox" data-show="${k}"${MAP.show[k] ? ' checked' : ''}> ${label}</label>`;
   el.innerHTML = `<select id="mappick" aria-label="Map"><option value="">Pick a map…</option>${(maps || []).map((m) =>
-      `<option value="${m.map}"${String(m.map) === String(map) ? ' selected' : ''}>Map ${m.map} · ${esc(m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
+      `<option value="${m.map}"${String(m.map) === String(map) ? ' selected' : ''}>Map ${m.map} · ${esc(m.name || m.common || '')} (${num(m.rooms)})</option>`).join('')}</select>
     ${box('lair', 'Lairs')} ${box('shop', 'Shops')} ${box('spell', 'Room spells')}
     <span class="count">${status}</span>`;
   $('mappick').addEventListener('change', (e) => { if (e.target.value) go('map', [e.target.value]); });

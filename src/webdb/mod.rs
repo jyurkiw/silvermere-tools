@@ -14,7 +14,8 @@
 //!    changed each record, and the record before and after, go into the site's own tables
 //!    (`web_origins`, `web_before`), with the packs (`web_packs`) and the build
 //!    (`web_build`). The lairs the packs fill from their hooks, which no room record shows,
-//!    go into `web_lairs`.
+//!    go into `web_lairs`, and the spells they cast for monsters into `web_casts`.
+//!    The names they give maps go into `web_maps`.
 //! 5. Swaps the copy in for the last one: the file is renamed over it, or the schemas
 //!    renamed in one transaction. A build that fails leaves the last one as it was.
 //!
@@ -52,7 +53,7 @@ const REDACTED: [(&str, &str, &str); 3] = [
 ];
 
 /// The site's own tables, made in each copy (`{}`: its space).
-const SITE_TABLES: [&str; 5] = [
+const SITE_TABLES: [&str; 7] = [
     "CREATE TABLE {}.web_build (built_at BIGINT NOT NULL, source TEXT NOT NULL, scripts TEXT, \
      scripts_run BIGINT NOT NULL, new_names BIGINT NOT NULL, pack_error TEXT)",
     "CREATE TABLE {}.web_packs (load_order BIGINT NOT NULL, name TEXT NOT NULL, \
@@ -65,6 +66,9 @@ const SITE_TABLES: [&str; 5] = [
     // `monsters`: their numbers, comma separated
     "CREATE TABLE {}.web_lairs (map BIGINT NOT NULL, room BIGINT NOT NULL, \
      monsters TEXT NOT NULL, most BIGINT NOT NULL)",
+    "CREATE TABLE {}.web_casts (seq BIGINT NOT NULL, monster BIGINT NOT NULL, \
+     spell BIGINT NOT NULL, cast_when TEXT NOT NULL)",
+    "CREATE TABLE {}.web_maps (map BIGINT PRIMARY KEY, name TEXT NOT NULL)",
 ];
 
 /// Where the website database lives.
@@ -440,6 +444,29 @@ pub async fn build(source: &str, target: &Target, scripts: Option<&Path>) -> Res
         .bind(*room)
         .bind(list.join(","))
         .bind(*most)
+        .execute(&mut conn)
+        .await?;
+    }
+    let casts = ran.as_ref().map_or(&[][..], |(r, ..)| &r.defs.casts);
+    for (seq, c) in (0i64..).zip(casts) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {} VALUES ($1, $2, $3, $4)",
+            qualified(&to, "web_casts")
+        )))
+        .bind(seq)
+        .bind(c.monster)
+        .bind(c.spell)
+        .bind(&c.when)
+        .execute(&mut conn)
+        .await?;
+    }
+    for (map, name) in ran.iter().flat_map(|(r, ..)| &r.defs.maps) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {} VALUES ($1, $2)",
+            qualified(&to, "web_maps")
+        )))
+        .bind(i64::from(*map))
+        .bind(name)
         .execute(&mut conn)
         .await?;
     }

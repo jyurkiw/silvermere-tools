@@ -1518,3 +1518,62 @@ async fn a_lair_a_script_fills_is_a_lair_everywhere() {
     let on_map = map["rooms"].as_array().unwrap();
     assert!(on_map.iter().find(|r| r["room"] == 1).unwrap()["lair"] == true);
 }
+
+/// A spell a pack's script casts for a monster isn't in its record: `sm.define.cast` says so.
+#[tokio::test]
+async fn a_spell_a_script_casts_is_on_the_monsters_page() {
+    let mut w = armoury().await;
+    for (n, name) in [(7, "chain lightning"), (8, "call imp")] {
+        let cols = [
+            ("number", V::I(n)),
+            ("name", V::T(name)),
+            ("level", V::I(0)),
+        ];
+        w.insert("spells", &cols).await;
+    }
+    w.scripts_with(&[
+        (
+            "packs/fight/pack.toml",
+            "name = \"fight\"\nversion = \"0.1.0\"\nrequires = \">=1\"\n",
+        ),
+        (
+            "packs/fight/fight.lua",
+            // and one spell that isn't there
+            "sm.define.cast{ monster = 20, spell = 7, when = 'every 5 rounds' }
+             sm.define.cast{ monster = 20, spell = 99, when = 'never' }",
+        ),
+    ]);
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/meta").await["build"]["pack_error"], Value::Null);
+    let m = c.get("/api/monsters/20").await;
+    let casts = m["script_casts"].as_array().unwrap();
+    assert_eq!(casts.len(), 1);
+    assert_eq!(casts[0]["spell"]["name"], "chain lightning");
+    assert_eq!(casts[0]["when"], "every 5 rounds");
+    let s = c.get("/api/spells/7").await;
+    assert_eq!(s["orphan"], false);
+    assert_eq!(s["used"]["monsters"][0]["monster"]["name"], "mercenary");
+    let how = s["used"]["monsters"][0]["how"].as_str().unwrap();
+    assert!(how.contains("script: every 5 rounds"), "{how}");
+    assert_eq!(c.get("/api/spells/8").await["orphan"], true);
+}
+
+/// Maps go by their commonest room name, unless a pack names them.
+#[tokio::test]
+async fn a_pack_names_its_map() {
+    let mut w = armoury().await;
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/maps").await[0]["name"], Value::Null);
+    w.scripts_with(&[
+        (
+            "packs/town/pack.toml",
+            "name = \"town\"\nversion = \"0.1.0\"\nrequires = \">=1\"\n",
+        ),
+        (
+            "packs/town/town.lua",
+            "sm.define.map{ map = 1, name = 'The Town' }",
+        ),
+    ]);
+    let c = Client::new(&w, None).await;
+    assert_eq!(c.get("/api/maps").await[0]["name"], "The Town");
+}
