@@ -451,7 +451,39 @@ async function drawDetail(tab, r) {
   if (el.dataset.path !== path) return;
   const back = `<a class="back" href="${href(tab, tab === 'rooms' ? [r.parts[0]] : [], r.q)}">← Back to the list</a>`;
   el.innerHTML = back + DETAILS[tab](v);
+  if (tab === 'classes') bindClassExp(v);
   el.scrollTop = 0;
+}
+
+// The class page's experience table: the server works it out for the race chosen, which is
+// kept while moving between classes.
+let expRace = '';
+
+function classExp(v) {
+  if (!v.races.length) return '';
+  const races = v.races.map((r) => `<option value="${r.id}"${String(r.id) === expRace ? ' selected' : ''}>${esc(r.name)} (${pct(r.exp)})</option>`).join('');
+  return `<select id="exprace" aria-label="Race"><option value="">Pick a race…</option>${races}</select><div id="exptable" aria-live="polite"></div>`;
+}
+
+function bindClassExp(v) {
+  const pick = $('exprace'), out = $('exptable');
+  if (!pick) return;
+  const draw = async () => {
+    const race = pick.value;
+    if (!race) { out.innerHTML = ''; return; }
+    let x;
+    try {
+      x = await api(`classes/${v.id}/exp?race=${race}`);
+    } catch (e) {
+      if (pick.value === race) out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+      return;
+    }
+    if (pick.value !== race) return; // another race was chosen meanwhile
+    out.innerHTML = `<p class="note">${pct(x.modifier)} together: ${esc(v.name)} ${pct(x.class_exp)}, ${esc(x.race.name)} ${pct(x.race_exp)}</p>
+      <div class="explevels" tabindex="0" role="region" aria-label="Experience by level">${table(['Level', 'Total experience', 'From the level before'], x.levels.map((l) => [l.level, num(l.total), num(l.step)]))}</div>`;
+  };
+  pick.addEventListener('change', () => { expRace = pick.value; draw(); });
+  draw();
 }
 
 const DETAILS = {
@@ -585,6 +617,7 @@ const DETAILS = {
       ${card('Class', stats)}
       ${card('Abilities', abilities(v.abilities))}
       ${card('Trained at', trainers)}
+      ${card('Experience by level', classExp(v), true)}
     </div>
     <div class="pair">
       ${card('Level titles', titles)}

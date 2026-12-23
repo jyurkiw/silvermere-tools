@@ -96,19 +96,29 @@ async fn seed(w: &World) {
         ],
     )
     .await;
-    // a class, a race, a spell the class learns and one nobody does
+    // a class, two races, a spell the class learns and one nobody does
     w.insert(
         "classes",
         &[
             ("number", V::I(1)),
             ("name", V::T("Mage")),
+            ("exp", V::I(40)),
             ("magery", V::I(1)),
             ("magelvl", V::I(3)),
         ],
     )
     .await;
-    w.insert("races", &[("number", V::I(1)), ("name", V::T("Elf"))])
+    for (n, name, exp) in [(1, "Elf", 25), (2, "Gnome", -10)] {
+        w.insert(
+            "races",
+            &[
+                ("number", V::I(n)),
+                ("name", V::T(name)),
+                ("exp", V::I(exp)),
+            ],
+        )
         .await;
+    }
     for (n, name, cmd, level) in [
         (1, "magic missile", "mmis", 1),
         (2, "forgotten word", "fwor", 2),

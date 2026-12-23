@@ -108,7 +108,7 @@ GET  /api/search?q=rat                 across every tab: [{kind, id, name, hint}
 GET  /api/items?type=&worn=&q=&sort=   GET /api/items/{n}
 GET  /api/monsters?type=&align=&q=     GET /api/monsters/{n}
 GET  /api/spells?magery=&q=            GET /api/spells/{n}
-GET  /api/classes                      GET /api/classes/{n}
+GET  /api/classes                      GET /api/classes/{n}   GET /api/classes/{n}/exp?race={r}
 GET  /api/races                        GET /api/races/{n}
 GET  /api/shops?type=                  GET /api/shops/{n}
 GET  /api/maps                         GET /api/maps/{map}/rooms?q=   GET /api/rooms/{map}/{room}
@@ -189,7 +189,7 @@ Filtering, sorting and paging are done on the server against the snapshot, so th
 
 **Spells.** Grouped like MudCentral's spells pages: by magic school (Mage, Priest, Druid, Bard, Kai), with the school as a sub-tab inside the tab. List: name, short name (the command), level, mana, magery level, type, target. Detail: the cast message text, what it does worked out from minval/maxval/mininc/maxinc and the duration fields. That formula comes out as a sentence and a small table by level: *"17–35 damage, +1 max per 2 levels to a cap of 60"*. Also element, resistance, difficulty, its abilities, and its cross-references (classes that can cast it, monsters that cast it, items that teach or cast or negate it).
 
-**Classes.** List: name, magery, weapons, armour, combat, exp%. Detail: HP per level, the magic school and level, the best weapon and armour classes, abilities, *level titles* (from the titles text block), the spells it can cast (from the cross-reference), items limited to it, trainers for it.
+**Classes.** List: name, magery, weapons, armour, combat, exp%. Detail: HP per level, the magic school and level, the best weapon and armour classes, abilities, *level titles* (from the titles text block), the spells it can cast (from the cross-reference), items limited to it, trainers for it, and an *experience table* for a race picked from a list: the total and the step for each level to 50, worked out on the server with the engine's formula.
 
 **Races.** List: name, exp%, HP bonus, base CP. Detail: a stat table (min and max for each of the six stats), abilities, items limited to it.
 
