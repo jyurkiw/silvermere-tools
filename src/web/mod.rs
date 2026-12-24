@@ -281,6 +281,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/monsters/{n}", get(monster))
         .route("/api/classes", get(classes))
         .route("/api/classes/{n}", get(class))
+        .route("/api/classes/{n}/exp", get(class_exp))
         .route("/api/races", get(races))
         .route("/api/races/{n}", get(race))
         .route("/api/spells", get(spells))
@@ -376,6 +377,14 @@ async fn classes(State(a): State<Shared>, Query(q): Q) -> Response {
 
 async fn class(State(a): State<Shared>, Path(n): Path<i64>) -> Response {
     found(a.world().class(n), || format!("no class {n}"))
+}
+
+async fn class_exp(State(a): State<Shared>, Path(n): Path<i64>, Query(q): Q) -> Response {
+    let race = q.get("race").map_or("", String::as_str);
+    found(
+        race.parse().ok().and_then(|r| a.world().class_exp(n, r)),
+        || format!("no class {n} or no race {race:?}"),
+    )
 }
 
 async fn races(State(a): State<Shared>, Query(q): Q) -> Response {
