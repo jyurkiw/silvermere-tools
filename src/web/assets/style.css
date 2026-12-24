@@ -196,3 +196,16 @@ details.raw pre { background: var(--code); padding: 10px; border-radius: 6px; ov
   .mapview { grid-template-columns: 1fr; grid-template-rows: auto minmax(300px, 1fr) auto; }
   .mappanel { border-left: 0; border-top: 1px solid var(--line); max-height: 40vh; }
 }
+
+/* Editing a character (smt serve --edit) */
+.edit { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+.edit .warning { margin: 0 0 8px; padding: 8px 10px; border-left: 4px solid var(--error); background: var(--code); }
+.edit .said { margin: 0 0 8px; min-height: 1.5em; }
+.edit .forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; align-items: start; }
+.edit h3 { margin: 0 0 6px; font-size: 15px; }
+.edit fieldset { border: 0; margin: 0 0 8px; padding: 0; }
+.edit legend { color: var(--muted); font-size: 13px; padding: 0; }
+.edit form label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 0; }
+.edit input[type=number] { width: 9.5em; }
+.edit input[type=search] { flex: 1; }
+.edit .found label { justify-content: flex-start; margin: 2px 0; }

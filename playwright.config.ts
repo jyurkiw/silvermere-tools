@@ -1,7 +1,7 @@
 // Browser tests of `smt serve`: e2e/README.md.
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 8472;
+const PORT = Number(process.env.PW_PORT ?? 8472);
 const CI = !!process.env.CI;
 
 export default defineConfig({

@@ -356,6 +356,20 @@ async fn seed(w: &World) {
         )
         .await;
     }
+    // Bram has an account at the bank, for the edit form
+    let bram = w
+        .int("SELECT account_id FROM characters WHERE firstname = 'Bram'")
+        .await;
+    w.insert(
+        "bank_books",
+        &[
+            ("account_id", V::I(bram)),
+            ("userid", V::T("bram")),
+            ("bank", V::I(5)),
+            ("balance", V::I(700)),
+        ],
+    )
+    .await;
     // help: two made-up topics (one with colour) and the end mark, a social action
     for (words, text) in [
         (

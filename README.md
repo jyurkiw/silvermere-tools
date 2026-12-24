@@ -2,7 +2,7 @@
 
 `smt` (silvermere manipulation tools): one command line for looking at and changing a [silvermere](https://github.com/jyurkiw/silvermere-lua) world's database, on SQLite or PostgreSQL.
 
-> **Stop the server before changing anything.** silvermere keeps the world in memory and writes it back as it runs, so a change smt makes while the server is up is overwritten. Looking is safe at any time.
+> **Stop the server before changing anything.** silvermere keeps the world in memory and writes it back as it runs, so a change made while the server is up would be overwritten. smt refuses to make one: it takes the server's own lock on the database first. Looking is safe at any time.
 
 ## Install
 
@@ -134,7 +134,7 @@ A monster or room a pack adds gets a row of its own. One a pack changes (a stock
 
 ### The web page
 
-`smt serve` serves the world as a web page at http://127.0.0.1:8470/: a tab for each kind of thing, a list beside the entry picked from it, and every item, monster and room an entry names is a link. Read-only. Items show where to get them (shops and prices, monsters that carry them, rooms they're placed or lying in, exits they open); monsters show their attacks with the attack's message text, what they carry, the lairs that make them and how many are alive; rooms show their exits in words, what's in them now and the rooms that lead to them. Classes show their hit points, weapons, armour and magic, level titles, the spells they can cast, their trainers and the items limited to them; races their stat ranges, abilities and the items limited to them. Spells list the ones players learn (level 1 and up) by school, level and name or command; every spell, the monsters' and items' own too, has a page with its effect, strength by caster level, the classes that learn it and everything that casts, teaches, negates or traps with it: monsters, items, other spells, rooms and exits, and the commands of room, item and monster scripts, followed through the blocks they go on in. Every page ends with the record as stored.
+`smt serve` serves the world as a web page at http://127.0.0.1:8470/: a tab for each kind of thing, a list beside the entry picked from it, and every item, monster and room an entry names is a link. It only shows the world, unless `--edit` is given. Items show where to get them (shops and prices, monsters that carry them, rooms they're placed or lying in, exits they open); monsters show their attacks with the attack's message text, what they carry, the lairs that make them and how many are alive; rooms show their exits in words, what's in them now and the rooms that lead to them. Classes show their hit points, weapons, armour and magic, level titles, the spells they can cast, their trainers and the items limited to them; races their stat ranges, abilities and the items limited to them. Spells list the ones players learn (level 1 and up) by school, level and name or command; every spell, the monsters' and items' own too, has a page with its effect, strength by caster level, the classes that learn it and everything that casts, teaches, negates or traps with it: monsters, items, other spells, rooms and exits, and the commands of room, item and monster scripts, followed through the blocks they go on in. Every page ends with the record as stored.
 
 ```sh
 smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
@@ -147,8 +147,18 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 | `--reload <secs>` | Rebuild the website database this often, over `[web] reload`. |
 | `--scripts <dir>` | The server's scripts folder, the one with `packs` and `ids.lock`, over `[web] scripts`. Its packs are run into the website database. Without it the page shows the world without them. |
 | `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
+| `--edit` | Let the page change characters: see [Editing characters](#editing-characters). Only on an address that's this machine's alone. |
 
-The page never reads the live database. `smt serve` builds a **website database** when it starts, and builds it again from scratch on the page's **Reload** button: what the server or the packs changed since shows up then. A build:
+#### Editing characters
+
+With `smt serve --edit`, a character's page has forms to:
+- set the **coins** they carry;
+- set the balance of each **bank book** they have. Loans aren't changed, and a new book is opened by a first deposit in the game;
+- **give an item**, by name or number, as `smt item grant` does. Keys go on the key ring, a full pack is refused, and limited items keep to their limit. Packs' items can be given too, once the server has started with the pack and has a number for them in `ids.lock`.
+
+**You can't make edits to a server that is running.** Stop it first. A change takes the server's own lock on the database, and is refused while the server has it. So check the database named in the warning on the page: with `smt.toml` pointing at another one than the server's, the change goes there. There's no undo.
+
+The page itself never reads the live database, apart from these forms. `smt serve` builds a **website database** when it starts, and builds it again from scratch on the page's **Reload** button: what the server or the packs changed since shows up then. A build:
 
 1. Copies silvermere's tables from the live database, all from one moment, so it's safe while the server runs. Account passwords, emails and suicide passwords are left out, and so are the sanctions, IP bans and event log.
 2. On PostgreSQL, copies each pack's own tables too, columns, keys and rows, into `web__<the pack's schema>`.

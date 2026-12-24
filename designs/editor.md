@@ -1,6 +1,6 @@
 # smt editor: changing things from the web page
 
-Status: design, not built. 2026-12-23.
+Status, 2026-12-23: **characters are built** (steps 1 to 3 of the [order](#order)). **Everything with JSON waits** until the way from JSON into Lua has been settled and tried on packs that exist already; sections 2 and 3 are a first proposal for it.
 
 `smt serve` shows a world. This adds changing it, one kind of thing at a time:
 
@@ -33,7 +33,7 @@ It's always there, whether or not the server looks to be up. It names the databa
 
 The lock is only as good as the configuration: with `smt.toml` naming another database than the server's, the lock is free and the edit goes to the wrong world. That's the reason the warning names the database.
 
-`smt character ... add`, `smt character ... set`, `smt item grant` and `smt item remove` write with no such check today. They'll take the lock too.
+`smt character ... add`, `smt character ... set`, `smt item grant` and `smt item remove` take the lock too.
 
 ## Tables that resist editing
 
@@ -67,11 +67,13 @@ Three actions on a character's page:
 - **Bank books:** set the balance of a book the character already has. Loans are shown, not changed. Opening a new book is left to the game.
 - **Give an item:** search by name or number, and say how many. It's `smt item grant`, so it keeps the rules that already has: free slots, the key ring for keys, weight carried, and the limit on limited items.
 
-Coins weigh something in the game, so setting them has to put the character's carried weight right as giving an item does. How the server counts it is to be read from its code before this is built.
+The weight a character carries is kept without the coins': the game adds those from the purse each time, so setting coins changes no other field.
 
 **Items made by packs** aren't in the game database, only in the website's own, which has the packs run over it. Giving one looks it up there. Its number must be one the server has already settled in `ids.lock`; without that, the item is refused, since the number could come to mean something else.
 
-Level, experience, character points, taking items away and everything else wait.
+**Next: levels.** A class's page is getting a table of the experience each level needs, by race. Setting a character's level will take its experience from the same function.
+
+Character points, taking items away and everything else wait.
 
 ## 2. Items, and 3. monsters
 
@@ -125,19 +127,20 @@ Where a monster lives and where an item is sold stay in Lua until zones are desi
 
 The page has no sign-in. Editing works only with `smt serve --edit`, and only when it listens on this machine alone (`127.0.0.1`); with any other address, `--edit` is refused at the start. Writes also need the page's own origin, so that another site open in the browser can't send one.
 
-`--edit` needs a packs folder for items and monsters: `[web] packs`, the local `silvermere-modules` checkout. Files are written there and never committed.
+For items and monsters, `--edit` will need a packs folder: `[web] packs`, the local `silvermere-modules` checkout. Files are written there and never committed.
 
 ## Order
 
 Each step is a pull request:
 
-1. The list of tables, the lock on `smt`'s existing commands, `--edit` and the warning.
-2. Money and bank books.
-3. Giving items, packs' items included.
-4. Engine: JSON files in packs.
-5. Commons: the loader, with one item and one monster written by hand as JSON to try the format.
-6. The item form.
-7. The monster form.
+1. The list of tables, the lock on `smt`'s existing commands, `--edit` and the warning. **Built.**
+2. Money and bank books. **Built.**
+3. Giving items, packs' items included. **Built.**
+4. Settle how JSON becomes Lua, on some packs that exist already. Nothing below starts before that.
+5. Engine: JSON files in packs.
+6. Commons: the loader, with one item and one monster written by hand as JSON to try the format.
+7. The item form.
+8. The monster form.
 
 ## To decide
 
