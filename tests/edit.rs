@@ -272,8 +272,8 @@ async fn items_go_where_the_game_puts_them() {
     assert_eq!(w.int(&wgt).await, 164);
 }
 
-/// Ysolde as a level 9 of class 1 and race 2 (+65 together), with `cols` changed.
-async fn trained(cols: &str) -> (World, i64) {
+/// Ysolde as a level 9 of class 1 and race 2 (+65 together).
+async fn trained() -> (World, i64) {
     let (w, id) = town().await;
     for (table, n, exp) in [("classes", 1, 40), ("races", 2, 25)] {
         w.insert(
@@ -288,7 +288,7 @@ async fn trained(cols: &str) -> (World, i64) {
     }
     w.exec(&format!(
         "UPDATE characters SET class = 1, race = 2, level = 9, exp = 86064, exprem = 86064, \
-         expbil = 0, cp = 7, lives = 1, randomhp = 30, flags = 8193{cols} WHERE id = {id}"
+         expbil = 0, cp = 7, lives = 1, randomhp = 30, flags = 8193 WHERE id = {id}"
     ))
     .await;
     (w, id)
@@ -310,7 +310,7 @@ const LEVEL: [&str; 8] = [
 
 #[tokio::test]
 async fn a_level_up_gives_what_training_gives() {
-    let (w, id) = trained("").await;
+    let (w, id) = trained().await;
     let p = Page::new(&w, true).await;
     let (_, f) = p.get(&format!("/api/edit/characters/{id}")).await;
     assert_eq!(f["standing"]["level"], 9);
@@ -346,7 +346,11 @@ async fn a_level_up_gives_what_training_gives() {
 #[tokio::test]
 async fn experience_past_the_level_is_kept_and_an_old_record_is_converted() {
     // no NEWEXP flag: the old total counts, and the pair is what was left there
-    let (w, id) = trained(", exp = 5000000, expbil = 3, flags = 1").await;
+    let (w, id) = trained().await;
+    w.exec(&format!(
+        "UPDATE characters SET exp = 5000000, expbil = 3, flags = 1 WHERE id = {id}"
+    ))
+    .await;
     let p = Page::new(&w, true).await;
     let path = format!("/api/edit/characters/{id}/level");
     let (s, r) = p.change(&path, &json!({"was": 9, "now": 10})).await;
@@ -359,7 +363,7 @@ async fn experience_past_the_level_is_kept_and_an_old_record_is_converted() {
 
 #[tokio::test]
 async fn a_level_down_has_the_game_reset_the_stats() {
-    let (w, id) = trained("").await;
+    let (w, id) = trained().await;
     let p = Page::new(&w, true).await;
     let path = format!("/api/edit/characters/{id}/level");
     let (s, r) = p.change(&path, &json!({"was": 9, "now": 3})).await;
@@ -374,7 +378,7 @@ async fn a_level_down_has_the_game_reset_the_stats() {
 
 #[tokio::test]
 async fn a_level_that_cant_be_set_changes_nothing() {
-    let (w, id) = trained("").await;
+    let (w, id) = trained().await;
     let p = Page::new(&w, true).await;
     let path = format!("/api/edit/characters/{id}/level");
     let before = columns(&w, id, LEVEL).await;
