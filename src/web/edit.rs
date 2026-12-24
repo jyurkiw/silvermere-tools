@@ -105,7 +105,7 @@ where
 
 /// What a change came to. The page's world is read again after one that was made; `stale`
 /// says why it couldn't be.
-async fn answer(app: &App, done: Result<String>) -> Response {
+async fn answer(app: &Shared, done: Result<String>) -> Response {
     match done {
         Ok(said) => {
             let stale = app.reload().await.err().map(|e| e.to_string());

@@ -490,7 +490,8 @@ pub async fn build(source: &str, target: &Target, scripts: Option<&Path>) -> Res
             // one file, no write-ahead log, so the rename moves all of it
             exec(&mut conn, "PRAGMA journal_mode = DELETE".into()).await?;
             conn.close().await?;
-            remove_sqlite(path)?;
+            // the last build goes only when this one takes its place
+            remove_files(path, &SIDECARS)?;
             std::fs::rename(next_path(path), path).map_err(|e| {
                 Error::Invalid(format!("putting the new build at {}: {e}", path.display()))
             })?;
@@ -737,9 +738,18 @@ fn next_path(path: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Removes a SQLite file and its journal, write-ahead log and shared memory, if there.
+/// What SQLite keeps beside a file: its journal, write-ahead log and shared memory.
+const SIDECARS: [&str; 3] = ["-journal", "-wal", "-shm"];
+
+/// Removes a SQLite file and what's beside it, if there.
 fn remove_sqlite(path: &Path) -> Result<()> {
-    for suffix in ["", "-journal", "-wal", "-shm"] {
+    remove_files(path, &[""])?;
+    remove_files(path, &SIDECARS)
+}
+
+/// Removes the files named `path` with each of `suffixes`, if there.
+fn remove_files(path: &Path, suffixes: &[&str]) -> Result<()> {
+    for suffix in suffixes {
         let mut p = path.as_os_str().to_owned();
         p.push(suffix);
         match std::fs::remove_file(PathBuf::from(&p)) {

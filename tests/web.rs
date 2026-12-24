@@ -868,6 +868,25 @@ async fn reload_reads_the_world_again() {
     assert_eq!(c.get("/api/items/65").await["name"], "broadsword");
 }
 
+/// Closing the page drops its request. On Windows a build dropped halfway kept its file open,
+/// and the next Reload couldn't remove it.
+#[tokio::test]
+async fn a_reload_nobody_waits_for_doesnt_break_the_next() {
+    let w = armoury().await;
+    let c = Client::new(&w, None).await;
+    let reload = || c.call(Request::post("/api/reload").body(Body::empty()).unwrap());
+    for ms in [5, 10, 20, 30, 40, 60] {
+        let gone = tokio::time::timeout(std::time::Duration::from_millis(ms), reload()).await;
+        let (status, body) = reload().await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "after {ms} ms, {}: {body}",
+            gone.is_err()
+        );
+    }
+}
+
 #[tokio::test]
 async fn classes_and_races() {
     let w = armoury().await;
