@@ -939,6 +939,7 @@ async fn classes_and_races() {
         &[
             ("number", V::I(1)),
             ("name", V::T("Human")),
+            ("exp", V::I(25)),
             ("basecp", V::I(100)),
             ("minstr", V::I(40)),
             ("maxstr", V::I(100)),
@@ -977,6 +978,30 @@ async fn classes_and_races() {
     assert_eq!(mage["trainers"][0]["shop"]["name"], "Mage Training Room");
     assert_eq!(mage["items"][0]["name"], "longsword");
     assert_eq!(c.get("/api/items/64").await["classes"][0]["t"], "class");
+
+    // the experience table: the class's +40 and the race's +25 make the +65 whose levels
+    // the engine's tests work out by hand
+    assert_eq!(mage["races"][0]["name"], "Human");
+    assert_eq!(mage["races"][0]["exp"], 25);
+    let exp = c.get("/api/classes/12/exp?race=1").await;
+    assert_eq!(
+        (&exp["class_exp"], &exp["race_exp"], &exp["modifier"]),
+        (&json!(40), &json!(25), &json!(65))
+    );
+    assert_eq!(exp["race"]["name"], "Human");
+    let levels = exp["levels"].as_array().unwrap();
+    assert_eq!(levels.len(), 50);
+    assert_eq!(levels[0], json!({"level": 1, "total": 0, "step": 0}));
+    assert_eq!(levels[2], json!({"level": 3, "total": 3300, "step": 1650}));
+    assert_eq!(levels[49]["total"], 445_812_100);
+    for path in [
+        "/api/classes/9/exp?race=1",
+        "/api/classes/12/exp?race=9",
+        "/api/classes/12/exp?race=x",
+        "/api/classes/12/exp",
+    ] {
+        assert_eq!(c.status(path).await, StatusCode::NOT_FOUND, "{path}");
+    }
 
     let human = c.get("/api/races/1").await;
     assert_eq!(human["cp"], 100);

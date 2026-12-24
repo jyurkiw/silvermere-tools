@@ -6,7 +6,7 @@ Playwright tests of `smt serve`, run headless in a browser of their own. Each sp
 |------|--------|
 | `shell.spec.ts` | header, tabs, routing and the back button, the jump box, Reload |
 | `items.spec.ts` | the Items list (filters, sorting), an item's page and its links, the narrow-screen layout |
-| `reference.spec.ts` | Monsters, Classes, Races and Spells |
+| `reference.spec.ts` | Monsters, Classes (the experience table by race), Races and Spells |
 | `rooms.spec.ts` | maps and rooms, a room's exit rules and spawns, Show on map |
 | `shops.spec.ts` | shops by zone and type, sells and buys (buy-only items), links to rooms and the map |
 | `characters.spec.ts` | the character list and filters, a sheet's sections, gear and place links, colour codes drawn as colours |

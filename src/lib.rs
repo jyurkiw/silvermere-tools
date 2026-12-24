@@ -18,6 +18,7 @@ pub mod maps;
 pub mod monsters;
 pub mod mudplay;
 pub mod packs;
+pub mod progression;
 pub mod settings;
 pub mod table;
 pub mod wealth;
