@@ -20,11 +20,11 @@ use crate::{Error, Result};
 /// The most copies given at once: a full pack.
 const MOST: u32 = 100;
 
-fn refused(status: StatusCode, why: impl ToString) -> Response {
+pub(super) fn refused(status: StatusCode, why: impl ToString) -> Response {
     (status, axum::Json(json!({"error": why.to_string()}))).into_response()
 }
 
-fn failed(e: &Error) -> Response {
+pub(super) fn failed(e: &Error) -> Response {
     let status = match e {
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Invalid(_) => StatusCode::BAD_REQUEST,
@@ -35,7 +35,7 @@ fn failed(e: &Error) -> Response {
 }
 
 /// The game database's URL, or why the page may not change it.
-fn allowed(app: &App) -> std::result::Result<String, Response> {
+pub(super) fn allowed(app: &App) -> std::result::Result<String, Response> {
     app.edit.clone().ok_or_else(|| {
         refused(
             StatusCode::FORBIDDEN,
@@ -46,7 +46,7 @@ fn allowed(app: &App) -> std::result::Result<String, Response> {
 
 /// A change must say it comes from the page itself. (The router refuses another site's
 /// `Origin`; here a missing one is refused too.)
-fn from_the_page(headers: &HeaderMap) -> std::result::Result<(), Response> {
+pub(super) fn from_the_page(headers: &HeaderMap) -> std::result::Result<(), Response> {
     if headers.contains_key(header::ORIGIN) {
         Ok(())
     } else {

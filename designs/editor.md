@@ -129,6 +129,10 @@ The page has no sign-in. Editing works only with `smt serve --edit`, and only wh
 
 For items and monsters, `--edit` will need a packs folder: `[web] packs`, the local `silvermere-modules` checkout. Files are written there and never committed.
 
+## smt's own settings
+
+`--edit` also gives the page a Settings tab for `smt.toml`. It's neither of the two kinds above: it's a file smt reads when it starts, so it needs no lock, and git doesn't have it. The page writes only what changed, keeps the file's comments, and never sends the password back. The game server's own configuration has its admin page and isn't touched. **Built.**
+
 ## Order
 
 Each step is a pull request:

@@ -1,5 +1,6 @@
 /target
 /smt.toml
+/.smt.toml.*.tmp
 serve.ps1
 regenerate.ps1
 /node_modules

@@ -209,3 +209,30 @@ details.raw pre { background: var(--code); padding: 10px; border-radius: 6px; ov
 .edit input[type=number] { width: 9.5em; }
 .edit input[type=search] { flex: 1; }
 .edit .found label { justify-content: flex-start; margin: 2px 0; }
+
+/* The Settings tab (smt serve --edit) */
+.settings { flex: 1; overflow: auto; padding: 16px 20px 40px; }
+.settings[hidden] { display: none; }
+.settings > * { max-width: 860px; }
+.settings h1 { margin: 0; font-size: 24px; line-height: 1.2; }
+.settings code { overflow-wrap: anywhere; }
+.settings .card { margin: 0 0 12px; }
+.settings .setting { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 2px 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+.settings h2 + .setting { border-top: 0; }
+.settings .setting > :not(:first-child) { grid-column: 2; }
+.settings .setting > label, .settings .name { padding-top: 6px; }
+.settings .setting p { margin: 0; font-size: 13px; color: var(--muted); }
+.settings .setting p.given { color: var(--live); }
+.settings .setting p.bad { color: var(--error); font-weight: 600; }
+.settings input:not([type=radio]), .settings select { width: 100%; }
+.settings input[type=number] { max-width: 9.5em; }
+.settings .choices { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 0; }
+.settings .choices label { display: inline-flex; gap: 5px; align-items: center; }
+.settings .save { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings .said { min-height: 1.5em; margin: 8px 0; }
+.settings .said ul { margin: 0; padding-left: 18px; color: var(--error); }
+@media (max-width: 800px) {
+  .settings { padding: 12px 12px 30px; }
+  .settings .setting { grid-template-columns: minmax(0, 1fr); }
+  .settings .setting > :not(:first-child) { grid-column: 1; }
+}

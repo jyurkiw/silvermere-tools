@@ -105,8 +105,9 @@ pub struct ServeArgs {
     /// packs are run into the website database.
     #[arg(long, value_name = "DIR")]
     pub scripts: Option<PathBuf>,
-    /// Let the page change characters: their coins, bank balances and items. Only when it
-    /// listens to this machine alone, and each change needs the silvermere server stopped.
+    /// Let the page change characters (their coins, bank balances and items) and smt's own
+    /// configuration file. Only when it listens to this machine alone; a change to a
+    /// character needs the silvermere server stopped.
     #[arg(long)]
     pub edit: bool,
 }

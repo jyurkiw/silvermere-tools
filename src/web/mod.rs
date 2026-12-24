@@ -1,7 +1,7 @@
 //! `smt serve`: the world in a browser.
 //!
 //! One axum router: the page itself (HTML, CSS and JS built into the binary) at `/`, and
-//! a JSON API at `/api`, read-only but for `/api/edit` ([`edit`], only with `--edit`). Everything is served from a [`World`] snapshot read from
+//! a JSON API at `/api`, read-only but for `/api/edit` ([`edit`] and [`settings`], only with `--edit`). Everything is served from a [`World`] snapshot read from
 //! the website database ([`crate::webdb`]), never the live one. At start, and on
 //! `POST /api/reload` (the page's reload button) or every `--reload <secs>`, the website
 //! database is built again from scratch (the live database and the packs) and read; the new
@@ -18,6 +18,7 @@ pub mod help;
 pub mod map;
 pub mod mudset;
 pub mod raw;
+pub mod settings;
 pub mod shops;
 pub mod views;
 pub mod world;
@@ -25,7 +26,7 @@ pub mod world;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -35,6 +36,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 
 use crate::db::Db;
+use crate::settings::Settings;
 use crate::{Error, Result};
 pub use world::World;
 
@@ -58,6 +60,8 @@ pub struct Options {
     pub target: crate::webdb::Target,
     /// The game database's URL, when the page may change it (`--edit`).
     pub edit: Option<String>,
+    /// smt's own configuration file, when the page may change it (`--edit`).
+    pub settings: Option<Settings>,
 }
 
 /// What the handlers share.
@@ -73,6 +77,8 @@ pub struct App {
     hosts: Option<Vec<String>>,
     /// The game database's URL, when the page may change it.
     edit: Option<String>,
+    /// smt's own configuration file, for the Settings tab ([`App::edit_settings`]).
+    settings: OnceLock<Settings>,
 }
 
 type Shared = Arc<App>;
@@ -102,7 +108,13 @@ impl App {
             reloading: tokio::sync::Mutex::new(()),
             hosts,
             edit,
+            settings: OnceLock::new(),
         }))
+    }
+
+    /// Lets a page that may make changes change `settings` too, smt's own configuration file.
+    pub fn edit_settings(&self, settings: Settings) {
+        let _ = self.settings.set(settings);
     }
 
     /// The current snapshot.
@@ -110,10 +122,12 @@ impl App {
         self.world.read().expect("not poisoned").clone()
     }
 
-    /// `GET /api/meta`: the snapshot's, and whether the page may change characters.
+    /// `GET /api/meta`: the snapshot's, and whether the page may change characters
+    /// and smt's settings.
     fn meta(&self) -> Value {
         let mut m = self.world().meta();
         m["edit"] = json!(self.edit.is_some());
+        m["settings"] = json!(self.edit.is_some() && self.settings.get().is_some());
         m
     }
 
@@ -205,6 +219,9 @@ pub async fn serve(source: String, o: &Options) -> Result<String> {
         o.edit.clone(),
     )
     .await?;
+    if let Some(s) = &o.settings {
+        app.edit_settings(s.clone());
+    }
     report(&app.world());
     if o.edit.is_some() {
         eprintln!("smt: editing is on. Stop the silvermere server before changing anything");
@@ -300,6 +317,10 @@ pub fn router(app: Shared) -> Router {
         .route("/api/map/{map}", get(map_of))
         .route("/api/map/{map}/{room}", get(map_at))
         .route("/api/reload", post(reload))
+        .route(
+            "/api/edit/settings",
+            get(settings::form).post(settings::save),
+        )
         .route("/api/edit/characters/{n}", get(edit::form))
         .route("/api/edit/characters/{n}/money", post(edit::money))
         .route("/api/edit/characters/{n}/give", post(edit::give))

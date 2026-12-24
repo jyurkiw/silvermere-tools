@@ -22,6 +22,8 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 toml = "1"
+# changes smt.toml from the page and keeps its comments and order
+toml_edit = "0.25.22"
 # silvermere-lua's crates: the database (its pool, dialects and migrations), the game's
 # rules (coins, experience, alignment), its names (item types, room types) and its script
 # packs' definitions (`smt mudplay-set` loads them over the world as the server does).
