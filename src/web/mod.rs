@@ -72,7 +72,7 @@ pub struct App {
     set: Option<PathBuf>,
     assets: Option<PathBuf>,
     world: RwLock<Arc<World>>,
-    reloading: tokio::sync::Mutex<()>,
+    reloading: Arc<tokio::sync::Mutex<()>>,
     /// The host names the page answers to; `None`: any.
     hosts: Option<Vec<String>>,
     /// The game database's URL, when the page may change it.
@@ -105,7 +105,7 @@ impl App {
             set,
             assets,
             world: RwLock::new(Arc::new(world)),
-            reloading: tokio::sync::Mutex::new(()),
+            reloading: Arc::new(tokio::sync::Mutex::new(())),
             hosts,
             edit,
             settings: OnceLock::new(),
@@ -133,8 +133,27 @@ impl App {
 
     /// Builds the website database again from scratch, reads it and swaps it in; what the
     /// build did. A build that fails leaves the page as it was.
-    pub async fn reload(&self) -> Result<crate::webdb::Report> {
-        let _one_at_a_time = self.reloading.lock().await;
+    ///
+    /// One is made at a time. Once started it runs to its end even when nobody waits for it any more: a request is dropped when its
+    /// page is closed, and a build dropped halfway would still have its file open when the next
+    /// one starts, which Windows refuses to remove.
+    pub async fn reload(self: &Arc<Self>) -> Result<crate::webdb::Report> {
+        let turn = self.reloading.clone().lock_owned().await;
+        let app = self.clone();
+        let build = tokio::spawn(async move {
+            let done = app.rebuild().await;
+            drop(turn);
+            done
+        });
+        match build.await {
+            Ok(done) => done,
+            Err(e) => Err(Error::Invalid(format!(
+                "building the website database: {e}"
+            ))),
+        }
+    }
+
+    async fn rebuild(&self) -> Result<crate::webdb::Report> {
         let report = build(&self.target, &self.source, self.scripts.as_deref()).await?;
         let w = read(
             &self.target,
