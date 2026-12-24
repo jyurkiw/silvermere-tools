@@ -458,7 +458,7 @@ async function drawDetail(tab, r) {
 
 // ------------------------------------------------------------------ editing (smt serve --edit)
 
-// A character's coins, bank balances and new items. The forms are filled from the game's own
+// A character's coins, bank balances, level and new items. The forms are filled from the game's own
 // database, not the page's snapshot, and say which one that is. The server's lock is what
 // keeps a change out of a running world; the warning is there whether or not it's running.
 const EDIT = {
@@ -494,6 +494,11 @@ const EDIT = {
             ${f.money.books.length ? '<p class="muted">A gold crown is 100, a platinum piece 10,000 and a runic coin 1,000,000.</p>' : ''}
           </fieldset>
           <button>Save the money</button></form>
+        <form data-form="level"><h3>Level</h3>
+          ${f.levels
+            ? `<label>Level <input type="number" name="level" min="1" max="${f.levels.length}" step="1" required value="${f.standing.level}"></label>
+               <p class="muted" data-means></p><button>Set the level</button>`
+            : '<p class="muted">The world has no such class or race, so it can\'t say what a level needs.</p>'}</form>
         <form data-form="give"><h3>Give an item</h3>
           <label>Item <input type="search" name="q" placeholder="Name or number…" autocomplete="off"></label>
           <div class="found"></div>
@@ -502,6 +507,7 @@ const EDIT = {
       </div>`;
     this.said = '';
     this.money(el.querySelector('[data-form=money]'), v, f);
+    if (f.levels) this.level(el.querySelector('[data-form=level]'), v, f);
     this.give(el.querySelector('[data-form=give]'), v);
   },
 
@@ -546,6 +552,34 @@ const EDIT = {
       }
       if (!confirm(`Change ${v.name}'s money in ${f.database}?\n\n${changes.join('\n')}`)) return;
       this.send(form, `edit/characters/${v.id}/money`, { was, now });
+    });
+  },
+
+  level(form, v, f) {
+    const { level: was, exp } = f.standing;
+    const input = form.elements.level;
+    const means = form.querySelector('[data-means]');
+    // what the level chosen comes to; the same words are in the question asked before saving
+    const says = () => {
+      const now = Number(input.value);
+      const need = f.levels[now - 1];
+      if (need === undefined || now === was) return `${num(exp)} experience now.`;
+      return now > was
+        ? `Experience ${exp >= need ? `stays ${num(exp)}` : `${num(exp)} to ${num(need)}`}. The character points and lives of ${now - was === 1 ? 'the level' : `the ${now - was} levels`} are added, as training gives them. Hit points are rolled again at the next login. Kai powers and spells aren't given.`
+        : `Experience ${num(exp)} to ${num(need)}. At the next login the game resets the stats, hands the points back to spend again, ends spells in effect and moves the character to the reincarnation room.`;
+    };
+    const draw = () => { means.textContent = says(); };
+    input.addEventListener('input', draw);
+    draw();
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const now = Number(input.value);
+      if (now === was) {
+        form.closest('.edit').querySelector('.said').textContent = `Nothing to save: ${v.name} is level ${was}.`;
+        return;
+      }
+      if (!confirm(`Change ${v.name} from level ${was} to ${now} in ${f.database}?\n\n${says()}`)) return;
+      this.send(form, `edit/characters/${v.id}/level`, { was, now });
     });
   },
 
