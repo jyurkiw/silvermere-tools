@@ -323,6 +323,7 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/api/edit/characters/{n}", get(edit::form))
         .route("/api/edit/characters/{n}/money", post(edit::money))
+        .route("/api/edit/characters/{n}/level", post(edit::level))
         .route("/api/edit/characters/{n}/give", post(edit::give))
         .fallback(|| async { not_found("no such page") })
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard))

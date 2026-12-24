@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use super::{App, Shared, World, ok};
 use crate::db::Db;
-use crate::edit::{self, Money};
+use crate::edit::{self, MAX_LEVEL, Money};
 use crate::inventory::{self, Thing};
+use crate::progression::exp_for_level;
 use crate::{Error, Result};
 
 /// The most copies given at once: a full pack.
@@ -54,8 +55,8 @@ pub(super) fn from_the_page(headers: &HeaderMap) -> std::result::Result<(), Resp
     }
 }
 
-/// `GET /api/edit/characters/{id}`: the money as it is in the game's database now, and which
-/// database that is.
+/// `GET /api/edit/characters/{id}`: the money and level as they are in the game's database now,
+/// the experience each level needs, and which database that is.
 pub async fn form(State(a): State<Shared>, Path(id): Path<i64>) -> Response {
     let url = match allowed(&a) {
         Ok(u) => u,
@@ -63,13 +64,19 @@ pub async fn form(State(a): State<Shared>, Path(id): Path<i64>) -> Response {
     };
     let read = async {
         let db = Db::open(&url).await?;
-        let m = edit::money(&db, id).await;
+        let read = async { Ok((edit::money(&db, id).await?, edit::standing(&db, id).await?)) };
+        let read = read.await;
         db.close().await;
-        m
+        read
     };
     match read.await {
-        Ok(m) => ok(json!({
+        Ok((m, s)) => ok(json!({
             "database": a.source,
+            "standing": s,
+            // what levels 1, 2, ... need; null for a class or race the world doesn't have
+            "levels": a.world().exp_modifier(s.class, s.race).ok().map(|by| {
+                (1..=i64::from(MAX_LEVEL)).map(|l| exp_for_level(l, by)).collect::<Vec<_>>()
+            }),
             "money": m,
             "banks": m.books.iter().map(|b| a.world().shop_link(b.bank)).collect::<Vec<Value>>(),
         })),
@@ -139,6 +146,39 @@ pub async fn money(
     answer(&a, done).await
 }
 
+/// The body of a level change: what the form was filled from, and what it says now.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelChange {
+    was: u16,
+    now: u16,
+}
+
+/// `POST /api/edit/characters/{id}/level`.
+pub async fn level(
+    State(a): State<Shared>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    body: std::result::Result<axum::Json<LevelChange>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let url = match allowed(&a).and_then(|u| from_the_page(&headers).map(|()| u)) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let c = match body {
+        Ok(b) => b.0,
+        Err(e) => return refused(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let world = a.world();
+    let done = under_lock(&url, |db| async move {
+        let by = |class, race| world.exp_modifier(class, race);
+        let done = edit::set_level(&db, id, c.was, c.now, by).await;
+        (db, done)
+    })
+    .await;
+    answer(&a, done).await
+}
+
 /// The body of a gift.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +218,17 @@ pub async fn give(
 }
 
 impl World {
+    /// The experience percentage of a class and race, as the packs leave them.
+    fn exp_modifier(&self, class: i64, race: i64) -> Result<i64> {
+        let no = |what: &str, n: i64| Error::Invalid(format!("there is no {what} {n}"));
+        let c = self
+            .class_ix
+            .get(&class)
+            .ok_or_else(|| no("class", class))?;
+        let r = self.race_ix.get(&race).ok_or_else(|| no("race", race))?;
+        Ok(self.classes.row(*c).i("exp") + self.races.row(*r).i("exp"))
+    }
+
     /// Item `n` as the packs leave it, to give to somebody. A pack's own item is refused while
     /// the packs' numbers aren't settled: the number could come to mean another item.
     fn thing(&self, n: i64) -> Result<Thing> {

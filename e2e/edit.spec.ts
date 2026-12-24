@@ -53,6 +53,23 @@ test('an item is looked for, picked and given', async ({ page }) => {
   await expect(page.locator('#detail .card', { hasText: 'Inventory (2)' })).toContainText('longsword');
 });
 
+test('a level is explained, asked about and set', async ({ page }) => {
+  const edit = await bram(page);
+  const level = edit.getByLabel('Level');
+  await expect(level).toHaveValue('7');
+  await level.fill('5');
+  await expect(edit.locator('[data-means]')).toContainText('resets the stats');
+  await level.fill('9');
+  await expect(edit.locator('[data-means]')).toContainText('of the 2 levels are added');
+  let asked = '';
+  page.once('dialog', (d) => { asked = d.message(); d.accept(); });
+  await edit.getByRole('button', { name: 'Set the level' }).click();
+  await expect(edit.getByRole('status')).toContainText('Bram Ironside is level 9 now.');
+  expect(asked).toContain('from level 7 to 9');
+  await expect(edit.getByLabel('Level')).toHaveValue('9');
+  await expect(page.locator('#rows tbody tr').first()).toContainText('9');
+});
+
 // tests/edit.rs has the lock itself; this is what the page does with the refusal
 test('a change refused leaves the form as it was typed', async ({ page }) => {
   allowErrors(page, /409/);

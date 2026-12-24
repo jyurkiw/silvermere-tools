@@ -201,7 +201,11 @@ async fn nothing_changes_while_the_server_runs() {
     let server = silvermere_tools::edit::lock(w.db.url()).await.unwrap();
     let at = |what: &str| format!("/api/edit/characters/{id}/{what}");
     let gift = json!({"item": 10, "count": 1});
-    for (path, body) in [(at("money"), richer(500, 1)), (at("give"), gift.clone())] {
+    for (path, body) in [
+        (at("money"), richer(500, 1)),
+        (at("level"), json!({"was": 0, "now": 5})),
+        (at("give"), gift.clone()),
+    ] {
         let (s, r) = p.change(&path, &body).await;
         assert_eq!(s, StatusCode::CONFLICT, "{path}: {r}");
         assert!(
@@ -266,6 +270,135 @@ async fn items_go_where_the_game_puts_them() {
         assert_eq!(s.as_u16(), want, "{item} x {count}: {r}");
     }
     assert_eq!(w.int(&wgt).await, 164);
+}
+
+/// Ysolde as a level 9 of class 1 and race 2 (+65 together).
+async fn trained() -> (World, i64) {
+    let (w, id) = town().await;
+    for (table, n, exp) in [("classes", 1, 40), ("races", 2, 25)] {
+        w.insert(
+            table,
+            &[
+                ("number", V::I(n)),
+                ("name", V::T("one")),
+                ("exp", V::I(exp)),
+            ],
+        )
+        .await;
+    }
+    w.exec(&format!(
+        "UPDATE characters SET class = 1, race = 2, level = 9, exp = 86064, exprem = 86064, \
+         expbil = 0, cp = 7, lives = 1, randomhp = 30, flags = 8193 WHERE id = {id}"
+    ))
+    .await;
+    (w, id)
+}
+
+async fn columns<const N: usize>(w: &World, id: i64, names: [&str; N]) -> [i64; N] {
+    let mut out = [0; N];
+    for (o, n) in out.iter_mut().zip(names) {
+        *o = w
+            .int(&format!("SELECT {n} FROM characters WHERE id = {id}"))
+            .await;
+    }
+    out
+}
+
+const LEVEL: [&str; 8] = [
+    "level", "exp", "expbil", "exprem", "cp", "lives", "randomhp", "flags",
+];
+
+#[tokio::test]
+async fn a_level_up_gives_what_training_gives() {
+    let (w, id) = trained().await;
+    let p = Page::new(&w, true).await;
+    let (_, f) = p.get(&format!("/api/edit/characters/{id}")).await;
+    assert_eq!(f["standing"]["level"], 9);
+    assert_eq!(f["standing"]["exp"], 86_064);
+    assert_eq!(f["levels"].as_array().unwrap().len(), 255);
+    assert_eq!(f["levels"][8], 86_064);
+    let to_11 = f["levels"][10].as_i64().unwrap();
+
+    let path = format!("/api/edit/characters/{id}/level");
+    let (s, r) = p.change(&path, &json!({"was": 9, "now": 11})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    // 10 points for level 10 and 15 for 11; 5 lives a level, to 9 at most
+    assert_eq!(
+        columns(&w, id, LEVEL).await,
+        [11, to_11, 0, to_11, 7 + 25, 9, 0, 8193]
+    );
+    let (_, c) = p.get(&format!("/api/characters/{id}")).await;
+    assert_eq!(c["level"], 11);
+
+    // past a billion the pair is split, and the old total wraps
+    let (s, r) = p.change(&path, &json!({"was": 11, "now": 80})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let [_, exp, bil, rem, ..] = columns(&w, id, LEVEL).await;
+    let need = f["levels"][79].as_i64().unwrap();
+    assert!(bil > 0, "level 80 needs {need}");
+    assert_eq!((bil * 1_000_000_000 + rem, exp), (need, need % (1 << 32)));
+
+    // every level fits the record
+    let (s, r) = p.change(&path, &json!({"was": 80, "now": 255})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+}
+
+#[tokio::test]
+async fn experience_past_the_level_is_kept_and_an_old_record_is_converted() {
+    // no NEWEXP flag: the old total counts, and the pair is what was left there
+    let (w, id) = trained().await;
+    w.exec(&format!(
+        "UPDATE characters SET exp = 5000000, expbil = 3, flags = 1 WHERE id = {id}"
+    ))
+    .await;
+    let p = Page::new(&w, true).await;
+    let path = format!("/api/edit/characters/{id}/level");
+    let (s, r) = p.change(&path, &json!({"was": 9, "now": 10})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(
+        columns(&w, id, LEVEL).await,
+        [10, 5_000_000, 0, 5_000_000, 17, 6, 0, 8193]
+    );
+}
+
+#[tokio::test]
+async fn a_level_down_has_the_game_reset_the_stats() {
+    let (w, id) = trained().await;
+    let p = Page::new(&w, true).await;
+    let path = format!("/api/edit/characters/{id}/level");
+    let (s, r) = p.change(&path, &json!({"was": 9, "now": 3})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let down = [3, 3300, 0, 3300, -1, 1, 0, 8193];
+    assert_eq!(columns(&w, id, LEVEL).await, down);
+    // up again before a login: the reset still to come hands out every level's points
+    let (s, r) = p.change(&path, &json!({"was": 3, "now": 4})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(columns(&w, id, ["level", "cp"]).await, [4, -1]);
+}
+
+#[tokio::test]
+async fn a_level_that_cant_be_set_changes_nothing() {
+    let (w, id) = trained().await;
+    let p = Page::new(&w, true).await;
+    let path = format!("/api/edit/characters/{id}/level");
+    let before = columns(&w, id, LEVEL).await;
+    for (was, now, want) in [
+        (9, 0, StatusCode::BAD_REQUEST),
+        (9, 256, StatusCode::BAD_REQUEST),
+        (9, 9, StatusCode::BAD_REQUEST),
+        (8, 12, StatusCode::CONFLICT),
+    ] {
+        let (s, r) = p.change(&path, &json!({"was": was, "now": now})).await;
+        assert_eq!(s, want, "{was} to {now}: {r}");
+    }
+    // a race the world doesn't have
+    w.exec(&format!("UPDATE characters SET race = 7 WHERE id = {id}"))
+        .await;
+    let (_, f) = p.get(&format!("/api/edit/characters/{id}")).await;
+    assert_eq!(f["levels"], Value::Null);
+    let (s, r) = p.change(&path, &json!({"was": 9, "now": 10})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{r}");
+    assert_eq!(columns(&w, id, LEVEL).await, before);
 }
 
 #[tokio::test]

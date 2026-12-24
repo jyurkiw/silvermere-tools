@@ -217,6 +217,14 @@ impl World {
             .unwrap_or_else(|e| panic!("insert into {table}: {e}"));
     }
 
+    /// Runs one statement.
+    pub async fn exec(&self, sql: &str) {
+        sqlx::query(AssertSqlSafe(sql.to_string()))
+            .execute(&self.db.pool())
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+
     /// One integer from a query.
     pub async fn int(&self, sql: &str) -> i64 {
         let r = sqlx::query(AssertSqlSafe(sql.to_string()))

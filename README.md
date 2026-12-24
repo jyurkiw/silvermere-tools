@@ -154,6 +154,10 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 With `smt serve --edit`, a character's page has forms to:
 - set the **coins** they carry;
 - set the balance of each **bank book** they have. Loans aren't changed, and a new book is opened by a first deposit in the game;
+- set the **level**, 1 to 255. The page says what the level chosen needs and changes before it asks:
+  - **Going up** gives what training would: the character points, the lives (up to 9), and the experience the level needs, if they have less. It costs nothing and asks for no trainer or quest. Spells aren't learned, and a Kai class gets its new powers the next time it uses TRAIN at a trainer.
+  - **Going down** leaves exactly the experience the level needs. At the next login the game resets the stats and gives the points back to spend again, ends the spells in effect, and moves the character to the reincarnation room.
+  - Either way the game rolls the random hit points again for every level at the next login, and works out the title, hit points and skills then. Until that login the sheet shows the old ones;
 - **give an item**, by name or number, as `smt item grant` does. Keys go on the key ring, a full pack is refused, and limited items keep to their limit. Packs' items can be given too, once the server has started with the pack and has a number for them in `ids.lock`.
 
 **You can't make edits to a server that is running.** Stop it first. A change takes the server's own lock on the database, and is refused while the server has it. So check the database named in the warning on the page: with `smt.toml` pointing at another one than the server's, the change goes there. There's no undo.
