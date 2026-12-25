@@ -13,6 +13,8 @@
 //! user = "silvermere"            # -u/--user overrides it
 //! password = "secret"            # -p/--password overrides it
 //! ```
+//!
+//! `--db` gives the whole address in place of the file's.
 
 use std::path::{Path, PathBuf};
 
@@ -51,6 +53,9 @@ pub struct Postgres {
     pub database: String,
     pub user: Option<String>,
     pub password: Option<String>,
+    /// What `--db` had after a `?`, such as `sslmode=require`.
+    #[serde(skip)]
+    pub options: Option<String>,
 }
 
 fn localhost() -> String {
@@ -85,7 +90,7 @@ pub struct Web {
 }
 
 /// The file as written.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct File {
     pub database: Option<Backend>,
@@ -127,9 +132,13 @@ pub fn find(cli: &Cli) -> Result<PathBuf> {
     )))
 }
 
-/// Reads the configuration and applies `--pg`/`--sl`, `-u` and `-p`.
+/// Reads the configuration and applies `--db`, `--pg`/`--sl`, `-u` and `-p`. With `--db` it
+/// can do without a file, unless `--config` or `$SMT_CONFIG` names one.
 pub fn load(cli: &Cli) -> Result<Config> {
-    let path = find(cli)?;
+    let path = match find(cli) {
+        Err(_) if cli.db.is_some() => return apply(File::default(), cli),
+        path => path?,
+    };
     let text = std::fs::read_to_string(&path)
         .map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
     let file = parse(&text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
@@ -141,8 +150,105 @@ pub fn parse(text: &str) -> std::result::Result<File, toml::de::Error> {
     toml::from_str(text)
 }
 
+/// Puts the `--db` address in the file's place: the database it names, on the server it
+/// names. A PostgreSQL address with no user takes the file's user and password. An error
+/// never repeats the address, which may hold a password.
+fn at(file: &mut File, address: &str) -> Result<()> {
+    let lower = address.to_ascii_lowercase();
+    if !lower.starts_with("postgres:") && !lower.starts_with("postgresql:") {
+        let path = match lower.strip_prefix("sqlite:") {
+            Some(p) => {
+                let p = &address[address.len() - p.len()..];
+                p.strip_prefix("//").unwrap_or(p)
+            }
+            None if address.contains("://") => {
+                return Err(Error::Config(
+                    "--db: the address starts with postgres:// or sqlite:".into(),
+                ));
+            }
+            None => address,
+        };
+        let path = path.split_once('?').map_or(path, |(p, _)| p);
+        if path.is_empty() {
+            return Err(Error::Config("--db: sqlite: needs the file".into()));
+        }
+        file.database = Some(Backend::Sqlite);
+        file.sqlite = Some(Sqlite { path: path.into() });
+        return Ok(());
+    }
+    let bad = |why: &str| {
+        Error::Config(format!(
+            "--db: {why} (like postgres://user:password@localhost:5432/silvermere)"
+        ))
+    };
+    let url = url::Url::parse(address).map_err(|e| bad(&e.to_string()))?;
+    let host = url
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| bad("the address names no host"))?;
+    let text = |s: &str| decode(s).ok_or_else(|| bad("a % code that isn't text"));
+    let old = file.postgres.take();
+    let (user, password) = if url.username().is_empty() && url.password().is_none() {
+        old.map_or((None, None), |p| (p.user, p.password))
+    } else {
+        let user = Some(text(url.username())?).filter(|u| !u.is_empty());
+        (user, url.password().map(text).transpose()?)
+    };
+    let database = text(url.path().trim_start_matches('/'))?;
+    file.database = Some(Backend::Postgres);
+    file.postgres = Some(Postgres {
+        host: host.into(),
+        port: url.port().unwrap_or_else(pg_port),
+        database: if database.is_empty() {
+            silvermere()
+        } else {
+            database
+        },
+        user,
+        password,
+        options: url.query().map(Into::into),
+    });
+    Ok(())
+}
+
+/// An address like the `--db` one, without its secrets: the same kind of database, and a
+/// user only if it had one. A SQLite address is as it was.
+pub fn stand_in(address: &str) -> String {
+    let lower = address.to_ascii_lowercase();
+    if !lower.starts_with("postgres:") && !lower.starts_with("postgresql:") {
+        return address.into();
+    }
+    let user =
+        url::Url::parse(address).is_ok_and(|u| !u.username().is_empty() || u.password().is_some());
+    if user {
+        "postgres://given@localhost".into()
+    } else {
+        "postgres://localhost".into()
+    }
+}
+
+/// The text a URL's part stands for: `encode` undone.
+fn decode(s: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut rest = s.as_bytes();
+    while let Some((&b, after)) = rest.split_first() {
+        rest = after;
+        if b == b'%' {
+            let code = std::str::from_utf8(after.get(..2)?).ok()?;
+            out.push(u8::from_str_radix(code, 16).ok()?);
+            rest = &after[2..];
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// The file with the command line's overrides.
-pub fn apply(file: File, cli: &Cli) -> Result<Config> {
+pub fn apply(mut file: File, cli: &Cli) -> Result<Config> {
+    if let Some(address) = &cli.db {
+        at(&mut file, address)?;
+    }
     let backend = if cli.pg {
         Backend::Postgres
     } else if cli.sl {
@@ -174,6 +280,7 @@ pub fn apply(file: File, cli: &Cli) -> Result<Config> {
             database: silvermere(),
             user: None,
             password: None,
+            options: None,
         });
         if let Some(u) = &cli.user {
             pg.user = Some(u.clone());
@@ -277,11 +384,13 @@ fn postgres_url(p: &Postgres) -> String {
         (None, Some(pw)) => format!(":{}@", encode(pw)),
         (None, None) => String::new(),
     };
+    let options = p.options.as_ref().map(|o| format!("?{o}"));
     format!(
-        "postgres://{auth}{}:{}/{}",
+        "postgres://{auth}{}:{}/{}{}",
         p.host,
         p.port,
-        encode(&p.database)
+        encode(&p.database),
+        options.unwrap_or_default()
     )
 }
 
@@ -427,6 +536,63 @@ password = "p@ss word"
             Target::Postgres { schema, .. } if schema == "site"
         ));
         let _ = std::fs::remove_file(live);
+    }
+
+    #[test]
+    fn the_files_port_is_the_one_every_command_and_the_web_page_use() {
+        let c = apply(
+            parse("[postgres]\nport = 5433\nuser = \"u\"").unwrap(),
+            &cli(&[]),
+        )
+        .unwrap();
+        assert_eq!(c.url().unwrap(), "postgres://u@localhost:5433/silvermere");
+        assert_eq!(c.describe(), "postgres localhost:5433/silvermere");
+        assert!(c.web_target().unwrap().url().contains("@localhost:5433/"));
+    }
+
+    #[test]
+    fn db_gives_the_whole_address_over_the_file() {
+        let at = |args: &[&str]| apply(parse(BOTH).unwrap(), &cli(args));
+        let c = at(&["--db", "postgres://me:p%40w@db:6000/w?sslmode=require"]).unwrap();
+        assert_eq!(c.backend, Backend::Postgres);
+        assert_eq!(
+            c.url().unwrap(),
+            "postgres://me:p%40w@db:6000/w?sslmode=require"
+        );
+        assert_eq!(c.describe(), "postgres db:6000/w");
+        // with nobody in it, the file's user and password; -u and -p over either
+        let c = at(&["--db", "postgresql://localhost:5433"]).unwrap();
+        assert_eq!(
+            c.url().unwrap(),
+            "postgres://sm:p%40ss%20word@localhost:5433/silvermere"
+        );
+        let c = at(&["--db", "postgres://me@db/w", "-p", "x"]).unwrap();
+        assert_eq!(c.url().unwrap(), "postgres://me:x@db:5432/w");
+        // SQLite, by address or by file
+        for a in ["sqlite:C:/x/w.db", "sqlite://C:/x/w.db", "C:/x/w.db"] {
+            let c = at(&["--db", a]).unwrap();
+            assert_eq!(c.backend, Backend::Sqlite, "{a}");
+            assert_eq!(c.sqlite.unwrap().path, PathBuf::from("C:/x/w.db"), "{a}");
+        }
+        // nothing in the file at all
+        let c = apply(File::default(), &cli(&["--db", "postgres://u:p@h/w"])).unwrap();
+        assert_eq!(c.url().unwrap(), "postgres://u:p@h:5432/w");
+    }
+
+    #[test]
+    fn a_db_address_that_cant_be_read_is_an_error_without_its_password() {
+        for a in [
+            "mysql://u:hunter2@h/w",
+            "postgres://u:hunter2@h:port/w",
+            "postgres://u:hunter2@/w",
+            "postgres://u:hunter2%zz@h/w",
+            "sqlite:",
+        ] {
+            let e = apply(File::default(), &cli(&["--db", a])).unwrap_err();
+            assert!(!e.to_string().contains("hunter2"), "{e}");
+            assert!(e.to_string().contains("--db"), "{e}");
+        }
+        assert!(Cli::try_parse_from(["smt", "--db", "w.db", "--pg", "characters"]).is_err());
     }
 
     #[test]
