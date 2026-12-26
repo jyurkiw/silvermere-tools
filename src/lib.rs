@@ -135,10 +135,14 @@ pub async fn run(cli: Cli) -> Result<String> {
                         "[web] listen = {l:?} isn't an address and port, like \"127.0.0.1:8470\""
                     ))
                 })?,
+                (None, None) if a.in_container => {
+                    web::CONTAINER_LISTEN.parse().expect("a valid address")
+                }
                 (None, None) => web::DEFAULT_LISTEN.parse().expect("a valid address"),
             };
             let options = web::Options {
                 listen,
+                in_container: a.in_container,
                 set: a
                     .mudplay_set
                     .clone()

@@ -481,6 +481,7 @@ async fn only_an_editing_page_and_only_from_itself() {
     // a page others can reach is never an editing one
     let e = w.err(&["serve", "--edit", "--listen", "0.0.0.0:0"]).await;
     assert!(e.contains("only this machine"), "{e}");
+    assert!(e.contains("--in-container"), "{e}");
 }
 
 /// The kinds of write in the server's save queue: a new one doesn't compile here until it has

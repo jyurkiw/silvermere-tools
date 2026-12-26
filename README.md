@@ -147,7 +147,18 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 | `--reload <secs>` | Rebuild the website database this often, over `[web] reload`. |
 | `--scripts <dir>` | The server's scripts folder, the one with `packs` and `ids.lock`, over `[web] scripts`. Its packs are run into the website database. Without it the page shows the world without them. |
 | `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
-| `--edit` | Let the page change characters and smt's settings: see [Editing characters](#editing-characters) and [Settings](#settings). Only on an address that's this machine's alone. |
+| `--in-container` | smt runs in a container: see [In a container](#in-a-container). |
+| `--edit` | Let the page change characters and smt's settings: see [Editing characters](#editing-characters) and [Settings](#settings). Only on an address that's this machine's alone, or with `--in-container`. |
+
+#### In a container
+
+In a container, `127.0.0.1` is the container's own, so a page listening there can't be reached from outside it. `--in-container` listens on `0.0.0.0:8470` instead (unless `--listen` or `[web] listen` says otherwise), and allows `--edit`. Publish the port to your own machine alone, with the `127.0.0.1:` in front:
+
+```sh
+docker run -d --network <the database's network> -p 127.0.0.1:8470:8470 <image> smt serve --in-container --edit
+```
+
+Then open http://127.0.0.1:8470/. The page answers only to `localhost` and `127.0.0.1`, and refuses any other name. But it has no sign-in, and that check isn't one: published without the `127.0.0.1:`, or to other containers on its networks, the page can be read, and with `--edit` changed, by anyone who sets out to. In `smt.toml`, the PostgreSQL `host` is the database container's name and the `port` its own (5432), not the one published to your machine.
 
 #### Editing characters
 

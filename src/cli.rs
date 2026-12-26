@@ -89,6 +89,11 @@ pub struct ServeArgs {
     /// The default, 127.0.0.1:8470, is this machine only; 0.0.0.0:<port> opens it to others.
     #[arg(long, value_name = "ADDR:PORT")]
     pub listen: Option<std::net::SocketAddr>,
+    /// smt runs in a container whose port is published to this machine alone (`docker run
+    /// -p 127.0.0.1:8470:8470`): listen on 0.0.0.0:8470 unless told otherwise, answer only to
+    /// this machine's names (localhost, 127.0.0.1), and allow --edit there.
+    #[arg(long)]
+    pub in_container: bool,
     /// The MudPlay set folder the Rooms tab reads (as `smt mudplay-set --out` writes it),
     /// over the configuration's `[web] mudplay_set`. Without one the rooms come from the
     /// database.
