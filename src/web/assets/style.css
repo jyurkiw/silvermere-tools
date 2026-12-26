@@ -35,7 +35,7 @@ body {
 }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-button, input, select {
+button, input, select, textarea {
   font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px;
 }
@@ -236,3 +236,27 @@ details.raw pre { background: var(--code); padding: 10px; border-radius: 6px; ov
   .settings .setting { grid-template-columns: minmax(0, 1fr); }
   .settings .setting > :not(:first-child) { grid-column: 1; }
 }
+
+/* The Packs tab */
+.filters .note { margin: 0; }
+.filters code, .packtoml code { overflow-wrap: anywhere; }
+.card > p:first-of-type { margin-top: 0; }
+td .chip { white-space: nowrap; }
+.manifest { font: 13px/1.5 ui-monospace, Consolas, monospace; }
+pre.manifest { margin: 0; padding: 10px; background: var(--code); border-radius: 6px; overflow: auto; }
+textarea.manifest { display: block; width: 100%; resize: vertical; margin-bottom: 8px; }
+.packtoml .save { display: flex; flex-wrap: wrap; gap: 8px; }
+.packtoml .said { min-height: 1.5em; margin: 0 0 8px; }
+.packtoml .said ul { margin: 0; }
+.readme { overflow-wrap: anywhere; }
+.readme > :first-child { margin-top: 0; }
+.readme > :last-child { margin-bottom: 0; }
+.readme h3 { font-size: 20px; margin: 18px 0 8px; }
+.readme h4 { font-size: 17px; margin: 18px 0 6px; }
+.readme h5, .readme h6 { font-size: 15px; margin: 14px 0 4px; }
+.readme code { background: var(--code); border-radius: 4px; padding: 1px 4px; font: .9em ui-monospace, Consolas, monospace; }
+.readme pre { background: var(--code); padding: 10px; border-radius: 6px; overflow: auto; }
+.readme pre code { padding: 0; background: none; overflow-wrap: normal; }
+.readme table { display: block; overflow-x: auto; }
+.readme table th, .readme table td { padding-right: 14px; }
+.readme blockquote { margin: 10px 0; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }

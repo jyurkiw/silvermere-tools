@@ -17,6 +17,7 @@ pub mod lookup;
 pub mod maps;
 pub mod monsters;
 pub mod mudplay;
+pub mod pack_files;
 pub mod packs;
 pub mod progression;
 pub mod settings;

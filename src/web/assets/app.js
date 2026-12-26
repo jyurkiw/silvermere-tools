@@ -17,6 +17,7 @@ const TABS = [
   { key: 'shops', label: 'Shops', count: 'shops' },
   { key: 'gangs', label: 'Gangs', count: 'gangs' },
   { key: 'help', label: 'Help', count: 'help' },
+  { key: 'packs', label: 'Packs', count: 'packs' },
 ];
 // Kinds that will get tabs later; shown greyed so the shape of the site is clear.
 const LATER = [];
@@ -287,6 +288,19 @@ LISTS.help = {
   sort: 'rank',
 };
 
+// The script packs in the server's scripts folder, read from it as they are now.
+LISTS.packs = {
+  url: () => 'packs',
+  filters: () => (meta.scripts
+    ? `<p class="note">Installed in <code>${esc(meta.scripts)}</code></p>` : ''),
+  cols: () => [['name', 'Name'], ['version', 'Version'], ['description', 'Description'], ['flags', '']],
+  key: (r) => [encodeURIComponent(r.id)],
+  shape: (rows) => rows.map((r) => ({ ...r, flags: (r.problem ? `<span class="chip warn" title="${esc(r.problem)}">problem</span>` : '')
+    + (r.readme ? '' : '<span class="chip">no README</span>') })),
+  empty: () => (meta.scripts ? 'No packs are installed there.'
+    : 'smt serve wasn\'t given a scripts folder, so it knows of no packs. Start it with --scripts, or set the scripts folder in smt.toml.'),
+};
+
 // The worn locations, each name once (the game's list repeats some), by first code.
 function uniqueWorn() {
   const seen = new Set();
@@ -341,7 +355,8 @@ function drawRows(cols, rows, tab, r) {
     const parts = tab === 'rooms' ? [r.parts[0], row.room] : key;
     return `<tr data-p="${parts.join('/')}" class="${parts.join('/') === sel ? 'sel' : ''}">${cols.map(([k, , cls, show]) => `<td class="${cls || ''}">${cell(row, k, show)}</td>`).join('')}</tr>`;
   }).join('');
-  $('rows').innerHTML = rows.length ? `<table class="rows"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>` : '<p class="empty">Nothing matches.</p>';
+  $('rows').innerHTML = rows.length ? `<table class="rows"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
+    : `<p class="empty">${esc(LISTS[tab] && LISTS[tab].empty ? LISTS[tab].empty() : 'Nothing matches.')}</p>`;
   $('rows').querySelectorAll('th').forEach((th) => th.addEventListener('click', () => {
     sort = { key: th.dataset.k, up: s.key === th.dataset.k ? !s.up : true };
     drawRows(cols, rows, tab, r);
@@ -454,6 +469,7 @@ async function drawDetail(tab, r) {
   if (tab === 'classes') bindClassExp(v);
   el.scrollTop = 0;
   if (tab === 'characters' && meta.edit) EDIT.draw(v);
+  if (tab === 'packs') PACKS.draw(v);
 }
 
 // ------------------------------------------------------------------ editing (smt serve --edit)
@@ -606,6 +622,85 @@ const EDIT = {
       ev.preventDefault();
       const item = Number(new FormData(form).get('item'));
       if (item) this.send(form, `edit/characters/${v.id}/give`, { item, count: Number(form.elements.count.value) });
+    });
+  },
+};
+
+// ------------------------------------------------------------------ packs
+
+// A pack's pack.toml: shown, and with --edit a form. What's typed is kept by pack while other
+// pages are looked at, with the text it was typed over: a file changed meanwhile is refused.
+const PACKS = {
+  drafts: new Map(),
+  said: null, // {id, html}: what the last save came to, shown once the page is drawn again
+
+  body(v) {
+    const { path, text: t } = v.manifest;
+    const where = `<p class="note"><code>${esc(path)}</code></p>`;
+    if (t == null) return `${where}<p class="error">${esc(v.problem || 'It can\'t be read.')}</p>`;
+    if (!meta.edit) return `${where}<pre class="manifest" tabindex="0">${esc(t)}</pre>`;
+    return `${where}<form autocomplete="off">
+      <textarea name="toml" class="manifest" aria-label="pack.toml" spellcheck="false" wrap="off" rows="${Math.min(30, Math.max(8, t.split('\n').length + 1))}"></textarea>
+      <p class="note">The game server reads it when it next starts. The pack then counts as edited since it was
+        installed: <code>silvermere scripts update</code> warns, and puts the published file back.</p>
+      <div class="said" role="status"></div>
+      <div class="save"><button>Save pack.toml</button>
+        <button type="button" data-again title="Drop what's typed here and fill the form from the file">Read the file again</button></div>
+    </form>`;
+  },
+
+  draw(v) {
+    const form = $('detail').querySelector('.packtoml form');
+    if (!form) return;
+    // a text field has \n line ends, whatever the file has
+    const was = v.manifest.text;
+    const plain = (s) => s.replace(/\r\n?/g, '\n');
+    const area = form.elements.toml;
+    const say = form.querySelector('.said');
+    const draft = this.drafts.get(v.id);
+    // set, not written into the page: a textarea drops a first empty line
+    area.value = draft ? draft.now : plain(was);
+    if (this.said && this.said.id === v.id) say.innerHTML = this.said.html;
+    this.said = null;
+    const base = draft ? draft.was : was;
+    area.addEventListener('input', () => {
+      if (area.value === plain(base) && base === was) this.drafts.delete(v.id);
+      else this.drafts.set(v.id, { was: base, now: area.value });
+    });
+    form.querySelector('[data-again]').addEventListener('click', () => {
+      this.drafts.delete(v.id);
+      render();
+    });
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const now = area.value;
+      say.className = 'said';
+      if (now === plain(base)) { say.textContent = 'Nothing to save: the text is the same.'; return; }
+      const buttons = form.querySelectorAll('button');
+      // typing while it's saved would be lost when the page is drawn again
+      area.readOnly = true;
+      buttons.forEach((b) => { b.disabled = true; });
+      say.textContent = 'Saving…';
+      try {
+        const r = await api(`edit/packs/${encodeURIComponent(v.id)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ was: base, now }),
+        });
+        this.drafts.delete(v.id);
+        this.said = { id: v.id, html: `${esc(r.done)}
+          ${r.warnings.length ? `<div class="error">The server won't start with the packs like this:<ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+          ${r.stale ? `<p class="error">This page couldn't be brought up to date: ${esc(r.stale)}</p>` : ''}` };
+        cache.clear();
+        meta = await api('meta');
+        drawMeta();
+        render();
+      } catch (e) {
+        say.className = 'said error';
+        say.textContent = e.message;
+        area.readOnly = false;
+        buttons.forEach((b) => { b.disabled = false; });
+      }
     });
   },
 };
@@ -777,6 +872,28 @@ function bindClassExp(v) {
 }
 
 const DETAILS = {
+  packs(v) {
+    const a = v.about;
+    const needs = a && a.depends.map((d) => (d.installed
+      ? `<a href="${href('packs', [encodeURIComponent(d.name)])}">${esc(d.name)}</a>`
+      : `<span class="missing">${esc(d.name)} (not installed)</span>`)).join(', ');
+    // the server made this HTML from the Markdown: no tag or address in it is the README's own
+    const readme = v.readme ? `<div class="readme">${v.readme.html}</div>`
+      : v.readme_error ? `<p class="error">${esc(v.readme_error)}</p>`
+      : '<p class="empty">This pack has no README.md.</p>';
+    return `<h1>${esc(v.name)}</h1>
+      <p class="sub">${a ? `version ${esc(a.version)}` : 'pack'}</p>
+      ${v.problem ? `<p class="error" role="alert">${esc(v.problem)}</p>` : ''}
+      <div class="cards">
+        ${a ? card('About', `${a.description ? `<p>${esc(a.description)}</p>` : ''}${dl([
+          ['Needs packs', needs || '<span class="muted">none</span>'],
+          ['Script API', esc(a.requires)],
+          ['Published at', a.origin && esc(a.origin)],
+        ])}`, true) : ''}
+        ${card(v.readme ? v.readme.file : 'README.md', readme, true)}
+        <section class="card wide packtoml" aria-label="pack.toml"><h2>pack.toml</h2>${PACKS.body(v)}</section>
+      </div>`;
+  },
   items(v) {
     const w = v.where;
     const sub = [v.type, v.worn && `worn on ${v.worn}`, `#${v.id}`].filter(Boolean).join(' · ');
