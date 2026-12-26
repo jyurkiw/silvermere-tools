@@ -15,7 +15,9 @@ use silvermere_script::{
     Budgets, Definitions, IdLock, Kind, Limits, Manifest, StockNames, Vm, WorldRecords,
     load_sources, read_packs, script_files,
 };
-use silvermere_types::records::{Class, Item, KnownMonster, Message, Room, Shop, Spell, TextBlock};
+use silvermere_types::records::{
+    Class, Item, KnownMonster, Message, Race, Room, Shop, Spell, TextBlock,
+};
 
 use crate::{Error, Result};
 
@@ -26,6 +28,7 @@ const SCRIPT_MEMORY: usize = 64 << 20;
 #[derive(Debug, Clone, Default)]
 pub struct Records {
     pub classes: Vec<Class>,
+    pub races: Vec<Race>,
     pub items: Vec<Item>,
     pub shops: Vec<Shop>,
     pub spells: Vec<Spell>,
@@ -40,6 +43,7 @@ impl Records {
     pub async fn read(db: &silvermere_db::pool::Db) -> Result<Self> {
         Ok(Records {
             classes: db.classes().all().await?,
+            races: db.races().all().await?,
             items: db.items().all().await?,
             shops: db.shops().all().await?,
             spells: db.spells().all().await?,
@@ -122,6 +126,7 @@ pub fn run(dir: &Path, w: &mut Records) -> Result<Ran> {
         .map_err(|e| fail("scripts failed to load", e.join("\n")))?;
     defs.apply(WorldRecords {
         classes: &mut w.classes,
+        races: &mut w.races,
         items: &mut w.items,
         shops: &mut w.shops,
         spells: &mut w.spells,
@@ -145,6 +150,9 @@ fn stock_names(w: &Records) -> StockNames {
     let mut names = StockNames::default();
     for c in &w.classes {
         names.add(Kind::Class, i64::from(c.number.0), &c.name);
+    }
+    for r in &w.races {
+        names.add(Kind::Race, i64::from(r.number.0), &r.name);
     }
     for i in &w.items {
         names.add(Kind::Item, i64::from(i.number.0), &i.name);

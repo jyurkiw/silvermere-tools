@@ -557,6 +557,15 @@ async fn write_record(
             }
             None => None,
         },
+        Record::Numbered(Kind::Race, n) => {
+            match pair(&stock.races, &after.races, |x| i64::from(x.number.0) == *n) {
+                Some((b, x)) => {
+                    db.races().put(&x).await?;
+                    Some((b, json(&x)))
+                }
+                None => None,
+            }
+        }
         Record::Numbered(Kind::Item, n) => {
             match pair(&stock.items, &after.items, |x| i64::from(x.number.0) == *n) {
                 Some((b, x)) => {
