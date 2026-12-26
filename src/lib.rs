@@ -148,10 +148,11 @@ pub async fn run(cli: Cli) -> Result<String> {
                 scripts: a.scripts.clone().or_else(|| cfg.web.scripts.clone()),
                 target: cfg.web_target()?,
                 edit: a.edit.then_some(url),
-                settings: if a.edit {
-                    Some(settings::Settings::new(&config::find(&cli)?, &cli)?)
-                } else {
-                    None
+                settings: match config::find(&cli) {
+                    _ if !a.edit => None,
+                    // with --db there may be no file to change
+                    Err(_) if cli.db.is_some() => None,
+                    path => Some(settings::Settings::new(&path?, &cli)?),
                 },
             };
             // the page reads only the website database

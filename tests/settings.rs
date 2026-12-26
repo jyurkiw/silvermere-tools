@@ -339,3 +339,40 @@ async fn the_files_permissions_and_a_link_to_it_stay() {
     assert_eq!(mode & 0o777, 0o640);
     assert!(p.text().contains("port = 1 # as usual"));
 }
+
+#[tokio::test]
+async fn a_db_address_shows_as_given_and_never_its_password() {
+    let given = |f: &Value| -> Vec<String> {
+        let all = f["settings"].as_array().unwrap().iter();
+        all.filter(|s| s["table"] != "web" && !s["given"].is_null())
+            .map(|s| format!("{} {}", s["key"], s["given"]).replace('"', ""))
+            .collect()
+    };
+    let server = [
+        "database --db",
+        "postgres.host --db",
+        "postgres.port --db",
+        "postgres.database --db",
+    ];
+    // nobody in the address: the user and password are still the file's
+    let p = Page::new(TEXT, &["--db", "postgres://db:6000/w"]).await;
+    assert_eq!(given(&p.get(PATH).await.1), server);
+    let p = Page::new(TEXT, &["--db", "postgres://me:hunter9@db:6000/w"]).await;
+    let mut all = server.to_vec();
+    all.extend(["postgres.user --db", "postgres.password --db"]);
+    assert_eq!(given(&p.get(PATH).await.1), all);
+    let (s, r) = p.save(json!({"postgres.port": 5433})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["warnings"], json!([]));
+}
+
+/// `--db` alone is enough to reach a world, with no configuration file read.
+#[tokio::test]
+async fn a_command_runs_on_the_db_address() {
+    let w = world().await;
+    let cli = Cli::parse_from(["smt", "--db", w.db.url(), "characters"]);
+    let by_address = silvermere_tools::run(cli).await.unwrap();
+    let file = w.config.display().to_string();
+    let cli = Cli::parse_from(["smt", "--config", &file, "characters"]);
+    assert_eq!(by_address, silvermere_tools::run(cli).await.unwrap());
+}

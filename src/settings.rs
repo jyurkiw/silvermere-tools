@@ -219,6 +219,8 @@ pub struct Settings {
     /// The options as [`Setting::option`] has them, never their values.
     given: Vec<&'static str>,
     pg: bool,
+    /// `--db`, as [`config::stand_in`] has it: never the address itself.
+    db: Option<String>,
     /// Makes [`Settings::version`] a number that says nothing about the file outside this
     /// process: a plain hash could be used to try out passwords.
     salt: RandomState,
@@ -251,6 +253,7 @@ impl Settings {
             path,
             given,
             pg: cli.pg,
+            db: cli.db.as_deref().map(config::stand_in),
             salt: RandomState::new(),
         })
     }
@@ -305,6 +308,22 @@ impl Settings {
 
     /// The option this run was given over the setting.
     fn given(&self, s: &Setting) -> Option<&'static str> {
+        if let Some(db) = &self.db {
+            let postgres = db.starts_with("postgres:");
+            let over = match (s.table, s.name) {
+                ("", _) => true,
+                ("sqlite", _) => !postgres,
+                // with nobody in the address, they're still the file's
+                ("postgres", "user" | "password") => {
+                    db.contains('@') && !self.given.contains(&s.option)
+                }
+                ("postgres", _) => postgres,
+                _ => false,
+            };
+            if over {
+                return Some("--db");
+            }
+        }
         let option = self.given.iter().find(|&&o| o == s.option)?;
         Some(match (s.kind, self.pg) {
             (Kind::Backend, true) => "--pg",
@@ -405,6 +424,9 @@ impl Settings {
         let mut args = Vec::new();
         if self.given.contains(&"--sl or --pg") {
             args.push(if self.pg { "--pg" } else { "--sl" });
+        }
+        if let Some(db) = &self.db {
+            args.extend(["--db", db]);
         }
         for o in ["-u", "-p"] {
             if self.given.contains(&o) {

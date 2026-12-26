@@ -52,10 +52,20 @@ schema = "web"                 # PostgreSQL: the website database's schema in th
 
 | Option | |
 |---|---|
+| `--db <address>` | The whole database address, over the file's: see below. Not with `--sl` or `--pg`. |
 | `--sl` | Use the `[sqlite]` database, whatever `database` says. |
 | `--pg` | Use the `[postgres]` database. Not with `--sl`. |
 | `-u`, `--user` | The PostgreSQL user, over the file's. |
 | `-p`, `--password` | The PostgreSQL password, over the file's. |
+
+`--db` works with every command, `smt serve` included, and takes the place of `database`, `[sqlite]` and `[postgres]`:
+
+```sh
+smt serve --db postgres://localhost:5433/silvermere
+smt serve --db "sqlite:C:/silvermere/data/silvermere.db"
+```
+
+A PostgreSQL address is `postgres://user:password@host:port/database`. Without a port it's 5432, whatever the file says, and without a database `silvermere`. Without a user it signs in with the file's `user` and `password`, or `-u` and `-p`: best left that way, as a password on the command line can be read in the shell's history. Special characters in a password are written as `%` codes (`@` is `%40`). With `--db` smt can do without a configuration file.
 
 smt never creates a database: a wrong SQLite path is an error.
 

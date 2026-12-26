@@ -21,6 +21,11 @@ pub struct Cli {
     /// Use the SQLite database of the configuration, whatever its `database` says.
     #[arg(long, global = true)]
     pub sl: bool,
+    /// The whole address of the database, over the configuration's: `postgres://` with the
+    /// host, port and database (and the user and password, or they're the configuration's or
+    /// `-u` and `-p`), or `sqlite:` with the file.
+    #[arg(long, global = true, value_name = "ADDRESS", conflicts_with_all = ["pg", "sl"])]
+    pub db: Option<String>,
     /// The PostgreSQL user, over the configuration's.
     #[arg(short = 'u', long, global = true)]
     pub user: Option<String>,
