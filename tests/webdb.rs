@@ -429,3 +429,52 @@ async fn a_pack_whose_tables_cant_be_cloned_loses_only_its_own() {
             .await;
     }
 }
+
+#[tokio::test]
+async fn a_packs_races_are_in_the_build() {
+    let mut w = world().await;
+    w.insert("races", &[("number", V::I(1)), ("name", V::T("Human"))])
+        .await;
+    w.scripts_with(&[
+        ("packs/forge/pack.toml", MANIFEST),
+        (
+            "packs/forge/forge.lua",
+            "sm.define.race{ id = 'gnome', name = 'Gnome', exp = 15,
+               strength = '30-80', intellect = '50-120', willpower = '40-100',
+               agility = '45-115', health = '35-95', charm = '40-105',
+               abilities = { { name = 'ColdDefence', value = 10 } } }
+             sm.define.race{ change = sm.stock.race('Human'), exp = 5 }",
+        ),
+    ]);
+    let report = webdb::build("test", &w.web_target(), w.scripts.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(report.pack_error, None);
+    assert_eq!((report.added, report.changed), (1, 1), "{report:?}");
+
+    let db = web(&w).await;
+    let gnome = int(&db, "SELECT number AS n FROM races WHERE name = 'Gnome'").await;
+    for (sql, is) in [
+        ("SELECT exp AS n FROM races WHERE name = 'Gnome'", 15),
+        ("SELECT maxint AS n FROM races WHERE name = 'Gnome'", 120),
+        ("SELECT exp AS n FROM races WHERE name = 'Human'", 5),
+        (
+            &format!("SELECT count(*) AS n FROM race_abilities WHERE race = {gnome}"),
+            1,
+        ),
+        (
+            &format!(
+                "SELECT count(*) AS n FROM web_origins WHERE kind = 'race' AND \"key\" = '{gnome}' AND new = 1"
+            ),
+            1,
+        ),
+    ] {
+        assert_eq!(int(&db, sql).await, is, "{sql}");
+    }
+    db.close().await;
+
+    // the live world is as it was
+    let live = Db::open(w.db.url()).await.unwrap();
+    assert_eq!(int(&live, "SELECT count(*) AS n FROM races").await, 1);
+    live.close().await;
+}
