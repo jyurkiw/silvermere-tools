@@ -244,6 +244,7 @@ impl Settings {
         note(cli.password.is_some(), "-p");
         if let Command::Serve(a) = &cli.command {
             note(a.listen.is_some(), "--listen");
+            note(a.in_container, "--in-container");
             note(a.mudplay_set.is_some(), "--mudplay-set");
             note(a.reload.is_some(), "--reload");
             note(a.assets.is_some(), "--assets");
@@ -408,6 +409,7 @@ impl Settings {
                 let listen = c.web.listen.as_deref().and_then(|l| l.parse().ok());
                 if let Some(l) = listen.filter(|l: &SocketAddr| !l.ip().is_loopback())
                     && !self.given.contains(&"--listen")
+                    && !self.given.contains(&"--in-container")
                 {
                     warnings.push(format!(
                         "smt serve --edit won't start on {l}, which other machines can reach."

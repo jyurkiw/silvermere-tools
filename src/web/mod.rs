@@ -43,11 +43,18 @@ pub use world::World;
 /// Where `smt serve` listens unless told otherwise: this machine only.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8470";
 
+/// Where it listens with `--in-container` unless told otherwise: the container's port, which
+/// Docker passes on.
+pub const CONTAINER_LISTEN: &str = "0.0.0.0:8470";
+
 /// How to serve.
 #[derive(Debug, Clone)]
 pub struct Options {
     /// The address and port to listen on.
     pub listen: SocketAddr,
+    /// The port is a container's, published to this machine alone (`--in-container`): the
+    /// page answers only to this machine's names, and may be an editing one.
+    pub in_container: bool,
     /// The MudPlay set the Rooms tab reads, if any.
     pub set: Option<PathBuf>,
     /// Read the world again this often, in seconds.
@@ -191,9 +198,10 @@ async fn read(
 
 /// The host names a listener on `addr` answers to: on a loopback address only the names of
 /// this machine, so a web page elsewhere can't reach it through a name it controls (DNS
-/// rebinding); on any other address, any name.
-pub fn hosts_for(addr: &SocketAddr) -> Option<Vec<String>> {
-    addr.ip().is_loopback().then(|| {
+/// rebinding), and the same in a container whose port only this machine has; on any other
+/// address, any name.
+pub fn hosts_for(addr: &SocketAddr, in_container: bool) -> Option<Vec<String>> {
+    (in_container || addr.ip().is_loopback()).then(|| {
         ["localhost", "127.0.0.1", "::1"]
             .iter()
             .map(|s| (*s).to_string())
@@ -203,13 +211,22 @@ pub fn hosts_for(addr: &SocketAddr) -> Option<Vec<String>> {
 
 /// `smt serve`: builds the website database, then serves until stopped.
 pub async fn serve(source: String, o: &Options) -> Result<String> {
-    if o.edit.is_some() && !o.listen.ip().is_loopback() {
+    let others = !o.listen.ip().is_loopback();
+    if o.edit.is_some() && others && !o.in_container {
         return Err(Error::Invalid(format!(
-            "--edit is for a page only this machine can reach, and {} can be reached from others",
+            "--edit is for a page only this machine can reach, and {} can be reached from others \
+             (in a container, give --in-container)",
             o.listen
         )));
     }
-    if !o.listen.ip().is_loopback() {
+    if others && o.in_container {
+        eprintln!(
+            "smt: listening on {} in a container, for this machine's names only. Publish the port \
+             to this machine alone (-p 127.0.0.1:{port}:{port}): the page has no sign-in.",
+            o.listen,
+            port = o.listen.port()
+        );
+    } else if others {
         eprintln!(
             "smt: listening on {}, which other machines can reach. The page has no sign-in: \
              anyone who can reach it can read the whole world, characters included.",
@@ -234,7 +251,7 @@ pub async fn serve(source: String, o: &Options) -> Result<String> {
         source,
         o.set.clone(),
         o.assets.clone(),
-        hosts_for(&o.listen),
+        hosts_for(&o.listen, o.in_container),
         o.edit.clone(),
     )
     .await?;
@@ -262,10 +279,13 @@ pub async fn serve(source: String, o: &Options) -> Result<String> {
     let listener = tokio::net::TcpListener::bind(o.listen)
         .await
         .map_err(|e| Error::Invalid(format!("can't listen on {}: {e}", o.listen)))?;
-    println!(
-        "smt: serving the world at http://{}/ (Ctrl+C to stop)",
-        o.listen
-    );
+    // a container's own address isn't one to open
+    let at = if o.in_container && o.listen.ip().is_unspecified() {
+        format!("127.0.0.1:{}", o.listen.port())
+    } else {
+        o.listen.to_string()
+    };
+    println!("smt: serving the world at http://{at}/ (Ctrl+C to stop)");
     axum::serve(listener, router(app.clone()))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -577,8 +597,14 @@ mod tests {
     #[test]
     fn loopback_answers_to_this_machine_only() {
         let lo: SocketAddr = "127.0.0.1:8470".parse().unwrap();
-        assert!(hosts_for(&lo).unwrap().contains(&"localhost".to_string()));
+        assert!(
+            hosts_for(&lo, false)
+                .unwrap()
+                .contains(&"localhost".to_string())
+        );
         let any: SocketAddr = "0.0.0.0:8470".parse().unwrap();
-        assert!(hosts_for(&any).is_none());
+        assert!(hosts_for(&any, false).is_none());
+        // a container's port, which only this machine has
+        assert_eq!(hosts_for(&any, true), hosts_for(&lo, false));
     }
 }
