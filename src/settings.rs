@@ -649,7 +649,7 @@ fn text_of(r: Option<&toml_edit::RawString>) -> String {
 }
 
 /// `new` with the line ends of `old`: a file written on Windows keeps them.
-fn like(old: &str, new: String) -> String {
+pub(crate) fn like(old: &str, new: String) -> String {
     let new = new.replace("\r\n", "\n");
     if old.contains("\r\n") {
         new.replace('\n', "\r\n")
@@ -662,7 +662,7 @@ fn like(old: &str, new: String) -> String {
 
 /// Puts `text` in the file's place in one step: written beside it, then renamed over it. The
 /// file's permissions are kept; one that's read-only is left alone.
-fn replace(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn replace(path: &Path, text: &str) -> Result<()> {
     // where a link leads, so the link itself stays
     let real = path.canonicalize().map_err(|e| io(path, &e))?;
     let access = std::fs::metadata(&real)

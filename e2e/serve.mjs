@@ -25,7 +25,7 @@ if (write.status !== 0) {
 const serve = spawn(
   'cargo',
   ['run', '--locked', '--quiet', '--', '--config', path.join(out, 'smt.toml'), 'serve',
-    '--listen', `127.0.0.1:${port}`, '--mudplay-set', path.join(out, 'set'), '--reload', '0', '--edit'],
+    '--listen', `127.0.0.1:${port}`, '--mudplay-set', path.join(out, 'set'), '--scripts', path.join(out, 'scripts'), '--reload', '0', '--edit'],
   { cwd: root, env, stdio: ['ignore', 'inherit', 'inherit'] },
 );
 const stop = () => serve.kill();

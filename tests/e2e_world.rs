@@ -5,8 +5,8 @@
 //! SMT_E2E_OUT=<dir> cargo test --test e2e_world -- --ignored --exact write_e2e_world
 //! ```
 //!
-//! which writes `<dir>/world.db` (SQLite), `<dir>/smt.toml` pointing at it and a MudPlay
-//! set in `<dir>/set`.
+//! which writes `<dir>/world.db` (SQLite), `<dir>/smt.toml` pointing at it, a MudPlay set in
+//! `<dir>/set` and two script packs, which define nothing, in `<dir>/scripts`.
 //!
 //! The world, map 1 north up:
 //!
@@ -467,6 +467,35 @@ fn set(dir: &std::path::Path) {
     .unwrap();
 }
 
+/// Two packs: `forge` with a README, and `anvil` without one.
+fn packs(dir: &std::path::Path) {
+    // a run before may have left its changes
+    let _ = std::fs::remove_dir_all(dir);
+    for (path, text) in [
+        (
+            "forge/pack.toml",
+            "name = \"forge\"\nversion = \"0.2.0\"\ndescription = \"Keys made of bone\"\n\
+             requires = \">=1\"\ndepends = [\"anvil\"]\n",
+        ),
+        (
+            "forge/README.md",
+            "# The forge\n\n<!-- a note -->\nMakes *keys*: see [the site](https://example.com/).\n\n\
+             | Item | Cost |\n|---|---|\n| bone key | 5 |\n\n\
+             ```lua\nsm.define.item{ id = 'bone_key', like = 90, name = 'a key with a name as long as it takes to be too wide' }\n```\n\n\
+             <img src=x onerror=\"document.title='no'\">\n",
+        ),
+        (
+            "anvil/pack.toml",
+            "# the anvil\nname = \"anvil\"\nversion = \"0.1.0\"\nrequires = \">=1\"\n\n\
+             [settings]\nweight = 90 # stone\n",
+        ),
+    ] {
+        let p = dir.join("packs").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+}
+
 #[tokio::test]
 #[ignore = "run by the Playwright setup to write the browser tests' world"]
 async fn write_e2e_world() {
@@ -493,4 +522,5 @@ async fn write_e2e_world() {
     )
     .unwrap();
     set(&out.join("set"));
+    packs(&out.join("scripts"));
 }

@@ -1,7 +1,7 @@
 //! `smt serve`: the world in a browser.
 //!
 //! One axum router: the page itself (HTML, CSS and JS built into the binary) at `/`, and
-//! a JSON API at `/api`, read-only but for `/api/edit` ([`edit`] and [`settings`], only with `--edit`). Everything is served from a [`World`] snapshot read from
+//! a JSON API at `/api`, read-only but for `/api/edit` ([`edit`], [`packs`] and [`settings`], only with `--edit`). Everything is served from a [`World`] snapshot read from
 //! the website database ([`crate::webdb`]), never the live one. At start, and on
 //! `POST /api/reload` (the page's reload button) or every `--reload <secs>`, the website
 //! database is built again from scratch (the live database and the packs) and read; the new
@@ -17,6 +17,7 @@ pub mod gangs;
 pub mod help;
 pub mod map;
 pub mod mudset;
+pub mod packs;
 pub mod raw;
 pub mod settings;
 pub mod shops;
@@ -129,11 +130,14 @@ impl App {
         self.world.read().expect("not poisoned").clone()
     }
 
-    /// `GET /api/meta`: the snapshot's, and whether the page may change characters
-    /// and smt's settings.
+    /// `GET /api/meta`: the snapshot's, the scripts folder and how many packs are in it now,
+    /// and whether the page may change characters and packs, and smt's settings.
     fn meta(&self) -> Value {
         let mut m = self.world().meta();
         m["edit"] = json!(self.edit.is_some());
+        let scripts = self.scripts.as_deref();
+        m["scripts"] = json!(scripts.map(|p| p.display().to_string()));
+        m["counts"]["packs"] = json!(scripts.map_or(0, crate::pack_files::count));
         m["settings"] = json!(self.edit.is_some() && self.settings.get().is_some());
         m
     }
@@ -355,11 +359,14 @@ pub fn router(app: Shared) -> Router {
         .route("/api/rooms/{map}/{room}", get(room))
         .route("/api/map/{map}", get(map_of))
         .route("/api/map/{map}/{room}", get(map_at))
+        .route("/api/packs", get(packs::list))
+        .route("/api/packs/{name}", get(packs::pack))
         .route("/api/reload", post(reload))
         .route(
             "/api/edit/settings",
             get(settings::form).post(settings::save),
         )
+        .route("/api/edit/packs/{name}", post(packs::save))
         .route("/api/edit/characters/{n}", get(edit::form))
         .route("/api/edit/characters/{n}/money", post(edit::money))
         .route("/api/edit/characters/{n}/level", post(edit::level))

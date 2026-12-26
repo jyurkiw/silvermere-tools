@@ -158,7 +158,7 @@ smt serve --mudplay-set "%LOCALAPPDATA%\MudPlay\game data\silvermere"
 | `--scripts <dir>` | The server's scripts folder, the one with `packs` and `ids.lock`, over `[web] scripts`. Its packs are run into the website database. Without it the page shows the world without them. |
 | `--assets <dir>` | The server's assets folder, over `[web] assets`. Its `WCCMMHLP.MSG` gives each class and race page the game's help screen. Without it, those pages have no help. |
 | `--in-container` | smt runs in a container: see [In a container](#in-a-container). |
-| `--edit` | Let the page change characters and smt's settings: see [Editing characters](#editing-characters) and [Settings](#settings). Only on an address that's this machine's alone, or with `--in-container`. |
+| `--edit` | Let the page change characters, the packs' `pack.toml` and smt's settings: see [Editing characters](#editing-characters), [Packs](#packs) and [Settings](#settings). Only on an address that's this machine's alone, or with `--in-container`. |
 
 #### In a container
 
@@ -182,6 +182,19 @@ With `smt serve --edit`, a character's page has forms to:
 - **give an item**, by name or number, as `smt item grant` does. Keys go on the key ring, a full pack is refused, and limited items keep to their limit. Packs' items can be given too, once the server has started with the pack and has a number for them in `ids.lock`.
 
 **You can't make edits to a server that is running.** Stop it first. A change takes the server's own lock on the database, and is refused while the server has it. So check the database named in the warning on the page: with `smt.toml` pointing at another one than the server's, the change goes there. There's no undo.
+
+#### Packs
+
+The **Packs** tab lists the script packs installed in the server's scripts folder (`--scripts`), with each one's version and description, its `README.md` and its `pack.toml`. It reads the folder as it is now, so a pack that keeps the others from running is listed too, with what's wrong with it.
+
+HTML written in a README is shown as text, its links work only if they go to a web or mail address, and its pictures aren't fetched.
+
+With `--edit`, `pack.toml` can be changed:
+
+- The game server reads it when it next starts, so it doesn't have to be stopped. The website database is built again right away.
+- Nothing is saved if the server couldn't read the result as that pack's `pack.toml`, or if the file has changed since the page read it. What would still stop the server, such as a needed pack that isn't installed, is saved with a warning.
+- The pack then counts as edited since it was installed: `silvermere scripts update` warns before it puts the published file back.
+- smt must be able to write to the folder. In a container, that means a scripts volume that isn't mounted read-only (`:ro`).
 
 #### Settings
 
